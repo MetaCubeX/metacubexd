@@ -25,6 +25,7 @@ import {
 import byteSize from 'byte-size'
 import Button from '~/components/Button.vue'
 import ConnectivityBoard from '~/components/ConnectivityBoard.vue'
+import ProxyGroupIcon from '~/components/ProxyGroupIcon.vue'
 import ProxyNodeCard from '~/components/ProxyNodeCard.vue'
 import ProxyNodeListItem from '~/components/ProxyNodeListItem.vue'
 import ProxyNodePreview from '~/components/ProxyNodePreview.vue'
@@ -37,7 +38,6 @@ import {
   ROUTES,
 } from '~/constants'
 import {
-  encodeSvg,
   filterProxiesByAvailability,
   filterProxiesByName,
   formatProxyType,
@@ -481,6 +481,92 @@ const ProxyGroupSearch = defineComponent({
   },
 })
 
+// Group actions (switch to recommended, unfix, latency test), shared by the
+// group title and the master-detail header.
+const ProxyGroupActions = defineComponent({
+  props: {
+    proxyGroup: { type: Object as () => ProxyType, required: true },
+  },
+  setup(props) {
+    const recommendedNode = computed(() => getRecommendedNode(props.proxyGroup))
+    const hasRecommendation = computed(
+      () =>
+        recommendedNode.value !== null &&
+        recommendedNode.value !== props.proxyGroup.now,
+    )
+
+    return () => [
+      // Switch to Recommended button
+      hasRecommendation.value &&
+        h(
+          Button,
+          {
+            class:
+              'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
+            title:
+              t(
+                'recommendation.switchToRecommended',
+                'Switch to Recommended: ',
+              ) + recommendedNode.value,
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation()
+              switchToRecommended(props.proxyGroup)
+            },
+          },
+          {
+            default: () => h(IconWand, { size: 18 }),
+          },
+        ),
+      // Unfix button — only shown when this automatic group has a manual
+      // pin (mihomo reports it via `fixed`). Clicking restores auto-select.
+      !!props.proxyGroup.fixed &&
+        h(
+          Button,
+          {
+            class:
+              'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
+            title: t('unfixProxy'),
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation()
+              proxiesStore.unfixProxyInGroup(props.proxyGroup.name)
+            },
+          },
+          {
+            default: () => h(IconPinnedOff, { size: 18 }),
+          },
+        ),
+      h(
+        Button,
+        {
+          class:
+            'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:bg-success/15 disabled:border-success/30 disabled:cursor-not-allowed disabled:opacity-100',
+          'data-testid': 'proxy-group-latency-test',
+          'data-proxy-group': props.proxyGroup.name,
+          disabled:
+            proxiesStore.proxyGroupLatencyTestingMap[props.proxyGroup.name],
+          onClick: async (e: MouseEvent) => {
+            e.stopPropagation()
+            await proxiesStore.proxyGroupLatencyTest(props.proxyGroup.name)
+            autoSwitchAfterTest([props.proxyGroup])
+          },
+        },
+        {
+          default: () =>
+            h(IconBrandSpeedtest, {
+              size: 18,
+              class: {
+                'animate-pulse text-success':
+                  proxiesStore.proxyGroupLatencyTestingMap[
+                    props.proxyGroup.name
+                  ],
+              },
+            }),
+        },
+      ),
+    ]
+  },
+})
+
 // ProxyGroupTitle component
 const ProxyGroupTitle = defineComponent({
   props: {
@@ -488,15 +574,9 @@ const ProxyGroupTitle = defineComponent({
     sortedProxyNames: { type: Array as () => string[], required: true },
   },
   setup(props) {
-    const recommendedNode = computed(() => getRecommendedNode(props.proxyGroup))
     const totalProxyCount = computed(() => props.proxyGroup.all?.length ?? 0)
     const aliveProxyCount = computed(
       () => proxiesStore.aliveNodeNames(props.proxyGroup.all ?? []).length,
-    )
-    const hasRecommendation = computed(
-      () =>
-        recommendedNode.value !== null &&
-        recommendedNode.value !== props.proxyGroup.now,
     )
     const hasVisibleCurrentProxy = computed(
       () =>
@@ -519,27 +599,7 @@ const ProxyGroupTitle = defineComponent({
                   'flex min-w-0 flex-1 basis-0 flex-wrap items-center gap-2',
               },
               [
-                // Icon support
-                props.proxyGroup.icon &&
-                  (props.proxyGroup.icon.startsWith('data:image/svg+xml')
-                    ? h('div', {
-                        style: {
-                          height: `${configStore.iconHeight}px`,
-                          width: `${configStore.iconHeight}px`,
-                          color: 'var(--color-primary)',
-                          backgroundColor: 'currentColor',
-                          marginRight: `${configStore.iconMarginRight}px`,
-                          maskImage: `url('${encodeSvg(props.proxyGroup.icon)}')`,
-                          maskSize: '100% 100%',
-                        },
-                      })
-                    : h('img', {
-                        src: props.proxyGroup.icon,
-                        style: {
-                          height: `${configStore.iconHeight}px`,
-                          marginRight: `${configStore.iconMarginRight}px`,
-                        },
-                      })),
+                h(ProxyGroupIcon, { icon: props.proxyGroup.icon }),
                 h(
                   'span',
                   {
@@ -586,75 +646,7 @@ const ProxyGroupTitle = defineComponent({
                     default: () => h(IconTarget, { size: 18 }),
                   },
                 ),
-                // Switch to Recommended button
-                hasRecommendation.value &&
-                  h(
-                    Button,
-                    {
-                      class:
-                        'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
-                      title:
-                        t(
-                          'recommendation.switchToRecommended',
-                          'Switch to Recommended: ',
-                        ) + recommendedNode.value,
-                      onClick: (e: MouseEvent) => {
-                        e.stopPropagation()
-                        switchToRecommended(props.proxyGroup)
-                      },
-                    },
-                    {
-                      default: () => h(IconWand, { size: 18 }),
-                    },
-                  ),
-                // Unfix button — only shown when this automatic group has a manual
-                // pin (mihomo reports it via `fixed`). Clicking restores auto-select.
-                !!props.proxyGroup.fixed &&
-                  h(
-                    Button,
-                    {
-                      class:
-                        'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
-                      title: t('unfixProxy'),
-                      onClick: (e: MouseEvent) => {
-                        e.stopPropagation()
-                        proxiesStore.unfixProxyInGroup(props.proxyGroup.name)
-                      },
-                    },
-                    {
-                      default: () => h(IconPinnedOff, { size: 18 }),
-                    },
-                  ),
-                h(
-                  Button,
-                  {
-                    class:
-                      'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:bg-success/15 disabled:border-success/30 disabled:cursor-not-allowed disabled:opacity-100',
-                    disabled:
-                      proxiesStore.proxyGroupLatencyTestingMap[
-                        props.proxyGroup.name
-                      ],
-                    onClick: async (e: MouseEvent) => {
-                      e.stopPropagation()
-                      await proxiesStore.proxyGroupLatencyTest(
-                        props.proxyGroup.name,
-                      )
-                      autoSwitchAfterTest([props.proxyGroup])
-                    },
-                  },
-                  {
-                    default: () =>
-                      h(IconBrandSpeedtest, {
-                        size: 18,
-                        class: {
-                          'animate-pulse text-success':
-                            proxiesStore.proxyGroupLatencyTestingMap[
-                              props.proxyGroup.name
-                            ],
-                        },
-                      }),
-                  },
-                ),
+                h(ProxyGroupActions, { proxyGroup: props.proxyGroup }),
               ],
             ),
           ],
@@ -1224,9 +1216,14 @@ const ProviderProxyNodes = defineComponent({
           v-if="isMasterMode"
           ref="proxyMasterDetail"
           :groups="renderProxies"
-          :sorted-names-by-group="sortedNamesByGroup"
+          :sorted-names-by-group="filteredNamesByGroup"
           @scroll="updateScrollToTopVisibility"
-        />
+        >
+          <template #actions="{ group }">
+            <ProxyGroupSearch :proxy-group="group" />
+            <ProxyGroupActions :proxy-group="group" />
+          </template>
+        </ProxyMasterDetail>
         <ProxiesRenderWrapper v-else ref="proxyGroupsWrapper">
           <template v-if="proxyGroupsWrapper?.isTwoColumns" #even>
             <Collapse
