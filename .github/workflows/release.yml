@@ -46,6 +46,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - uses: pnpm/action-setup@v6.1.1
 
@@ -59,6 +61,20 @@ jobs:
 
       - name: build
         run: NUXT_APP_BASE_URL='./' pnpm --filter @metacubexd/ui generate
+
+      - name: verify UI version matches release tag
+        run: |
+          set -euo pipefail
+          tag="${{ needs.release-please.outputs.tag_name }}"
+          expected="${tag#v}"
+          index="packages/ui/.output/public/index.html"
+          test -f "$index"
+          actual="$(grep -o 'appVersion:"[^"]*"' "$index" | head -1 | cut -d'"' -f2)"
+          echo "release_tag=$tag built_appVersion=${actual:-<missing>}"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Built UI appVersion '${actual:-<missing>}' does not match release tag '$tag'"
+            exit 1
+          fi
 
       - name: publish gh-pages
         uses: peaceiris/actions-gh-pages@v4
@@ -93,6 +109,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - uses: docker/setup-qemu-action@v4
 
@@ -147,6 +165,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - uses: docker/setup-qemu-action@v4
 
@@ -206,6 +226,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - uses: pnpm/action-setup@v6.1.1
 
