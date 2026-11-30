@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.278.1](https://github.com/MetaCubeX/metacubexd/compare/v1.278.0...v1.278.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **release:** verify UI version before publishing ([#2289](https://github.com/MetaCubeX/metacubexd/issues/2289)) ([9602f83](https://github.com/MetaCubeX/metacubexd/commit/9602f831be0d45dc500e7aa95f413174d6dff59e))
+* **ui:** probe proxy groups by their own name ([#2287](https://github.com/MetaCubeX/metacubexd/issues/2287)) ([0745059](https://github.com/MetaCubeX/metacubexd/commit/07450598f3b4bf3691cdf7f7438df777a82c2730))
+
 ## [1.278.0](https://github.com/MetaCubeX/metacubexd/compare/v1.277.1...v1.278.0) (2026-11-28)
 
 
