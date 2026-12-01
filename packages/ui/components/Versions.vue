@@ -320,8 +320,8 @@ watch(
 <template>
   <div
     v-if="!collapsed"
-    class="mx-auto grid w-fit max-w-full grid-cols-1 gap-2 pt-1"
-    :class="horizontal ? 'grid-cols-2 sm:grid-cols-1' : ''"
+    class="grid w-fit max-w-full grid-cols-1 gap-2 pt-1"
+    :class="horizontal ? 'grid-cols-2 sm:ml-auto sm:grid-cols-1' : 'mx-auto'"
   >
     <!-- Frontend Version -->
     <button
@@ -346,7 +346,9 @@ watch(
       <span
         class="flex w-full min-w-0 items-center justify-start gap-1.5 text-left text-xs"
       >
-        <span class="shrink-0 font-medium text-base-content/60">
+        <span
+          class="w-14 shrink-0 font-normal whitespace-nowrap text-base-content/60"
+        >
           {{ t('panelVersionLabel') }}
         </span>
         <span class="truncate">{{ actualFrontendVersion }}</span>
@@ -410,7 +412,9 @@ watch(
       <span
         class="flex w-full min-w-0 items-center justify-start gap-1.5 text-left text-xs"
       >
-        <span class="shrink-0 font-medium text-base-content/60">
+        <span
+          class="w-14 shrink-0 font-normal whitespace-nowrap text-base-content/60"
+        >
           {{ t('kernelVersionLabel') }}
         </span>
         <span class="truncate">{{ actualBackendVersion }}</span>
