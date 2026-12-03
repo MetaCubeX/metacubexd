@@ -139,6 +139,7 @@ export default defineNuxtConfig({
       { code: 'ko', name: '한국어', file: 'ko.json' },
       { code: 'fr', name: 'Français', file: 'fr.json' },
       { code: 'fa', name: 'فارسی', file: 'fa.json' },
+      { code: 'ar', name: 'العربية', file: 'ar.json' },
     ],
     defaultLocale: 'en',
     langDir: 'locales',

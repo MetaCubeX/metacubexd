@@ -120,6 +120,20 @@ body {
     'Noto Sans CJK SC', system-ui, sans-serif;
 }
 
+/* Arabic: Ubuntu has no Arabic glyphs, so prefer system Arabic faces (no
+   downloads). Scoped to html[lang='ar'] so other locales are unaffected.
+   Twemoji stays first in .font-twemoji and is not overridden here. */
+html:lang(ar) body,
+html:lang(ar) .font-default {
+  font-family:
+    'Noto Sans Arabic', 'Geeza Pro', 'Segoe UI', 'Tahoma', 'Arial', system-ui,
+    sans-serif;
+}
+
+html:lang(ar) * {
+  letter-spacing: 0;
+}
+
 /* ============================================================
    Reusable motion utilities
    ============================================================ */

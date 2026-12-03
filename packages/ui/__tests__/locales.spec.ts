@@ -7,16 +7,11 @@ const localesDir = resolve(process.cwd(), 'i18n/locales')
 // Locales that must have full key parity with the canonical en.json source.
 // en is the source of truth; these locales translate the exact same key set
 // (missing keys fall back at runtime, but parity is required here).
-const PARITY_LOCALES = ['zh', 'ru', 'ja', 'ko', 'fr', 'fa'] as const
-const ALL_LOCALES = ['zh', 'ru', 'ja', 'ko', 'fr', 'fa'] as const
+const PARITY_LOCALES = ['zh', 'ru', 'ja', 'ko', 'fr', 'fa', 'ar'] as const
+const ALL_LOCALES = ['zh', 'ru', 'ja', 'ko', 'fr', 'fa', 'ar'] as const
 
 type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue }
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
 const readLocale = (code: string): Record<string, JsonValue> => {
   const raw = readFileSync(resolve(localesDir, `${code}.json`), 'utf8')
@@ -27,7 +22,7 @@ const flattenKeys = (obj: Record<string, JsonValue>, prefix = ''): string[] =>
   Object.entries(obj).flatMap(([key, value]) => {
     const path = prefix + key
     return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? flattenKeys(value as Record<string, JsonValue>, `${path  }.`)
+      ? flattenKeys(value as Record<string, JsonValue>, `${path}.`)
       : [path]
   })
 
