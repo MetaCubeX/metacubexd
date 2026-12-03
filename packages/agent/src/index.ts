@@ -5,6 +5,7 @@ import type {
   SystemProxyController,
   TunController,
 } from './types'
+import { createBackupScheduler } from './backup-scheduler'
 import { createControlRouter } from './http'
 import { MIHOMO_VERSION } from './kernel/assets'
 import { createProfileConfigEditor } from './profile-editor'
@@ -59,6 +60,7 @@ export type { WebdavClient, WebdavClientOptions } from './webdav'
 export type CreateAgentOptions = CreateSupervisorOptions & {
   profilesDir: string
   agentToken?: string
+  scheduledBackup?: boolean
   // Runs enabled 'script' profiles during composition. Defaults to a real
   // worker-backed runner; tests inject a fake to avoid spawning workers.
   scriptRunner?: ScriptRunner
@@ -85,6 +87,9 @@ export function createAgent(opts: CreateAgentOptions) {
     scriptRunner: opts.scriptRunner ?? createScriptRunner(),
   })
   const supervisor = createSupervisor(opts)
+  const backupScheduler = opts.scheduledBackup && opts.agentToken
+    ? createBackupScheduler({ homeDir: opts.homeDir, profiles })
+    : undefined
   const profileEditor = createProfileConfigEditor({
     profiles,
     supervisor,
@@ -112,6 +117,7 @@ export function createAgent(opts: CreateAgentOptions) {
       'geo-assets',
       // WebDAV backup/restore is always available — credentials arrive per-request.
       'webdav-backup',
+      ...(backupScheduler ? ['scheduled-webdav-backup'] : []),
       // Runtime config viewer reads the activeConfigPath file — always available.
       'runtime-config',
       // Config-section editor reads/writes top-level keys of the active profile.
@@ -130,6 +136,7 @@ export function createAgent(opts: CreateAgentOptions) {
     homeDir: opts.homeDir,
     activeConfigPath: opts.activeConfigPath,
     token: opts.agentToken,
+    backupScheduler,
     systemProxy,
     kernelManager,
     tunController,
@@ -152,6 +159,7 @@ export function createAgent(opts: CreateAgentOptions) {
     router,
     info,
     scheduler,
+    backupScheduler,
     systemProxy,
     kernelManager,
     tunController,
