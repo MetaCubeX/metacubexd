@@ -148,6 +148,17 @@ export function createBackupScheduler(deps: {
         s.nextAt = now() + intervalHours * 3_600_000
         delete s.lastError
         failures = 0
+      } catch {
+        failures++
+        s.lastError = 'Scheduled WebDAV backup failed'
+        s.nextAt = now() + Math.min(intervalHours * 60, [5, 15, 60][Math.min(failures - 1, 2)]!) * 60_000
+        await save(s)
+        return
+      }
+      await save(s)
+      // Cleanup failures must not trigger extra uploads or mark a successful
+      // snapshot as failed. Retry pruning on the next normal backup.
+      try {
         while (retention > 0 && s.history.length > retention) {
           const old = s.history[0]!
           if (!isHistoryName(old)) throw new Error('Invalid history entry')
@@ -156,11 +167,9 @@ export function createBackupScheduler(deps: {
           await save(s)
         }
       } catch {
-        failures++
-        s.lastError = 'Scheduled WebDAV backup or retention cleanup failed'
-        s.nextAt = now() + Math.min(intervalHours * 60, [5, 15, 60][Math.min(failures - 1, 2)]!) * 60_000
+        s.lastError = 'Backup succeeded; history cleanup failed'
+        await save(s)
       }
-      await save(s)
     } finally { busy = false }
   }
 

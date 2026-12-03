@@ -35,6 +35,31 @@ describe('scheduled WebDAV backup', () => {
     } finally { await rm(homeDir, { recursive: true, force: true }) }
   })
 
+  it('backs off after upload failure without overlapping active work', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'backup-retry-'))
+    let time = 0
+    const put = vi.fn(async () => { throw new Error('offline') })
+    const job = createBackupScheduler({
+      homeDir, now: () => time,
+      profiles: { list: async () => [], read: async () => '' },
+      client: () => ({ put, remove: async () => {}, get: async () => '', mkcol: async () => {} }),
+    })
+    try {
+      await job.configure({ enabled: true, intervalHours: 1, retention: 30,
+        webdav: { url: 'https://example.test', username: 'u', password: 'p' } })
+      time = 3_600_000
+      await Promise.all([job.tick(), job.tick()])
+      expect(put).toHaveBeenCalledTimes(1)
+      expect((await job.status()).nextAt).toBe(time + 300_000)
+      await job.tick()
+      expect(put).toHaveBeenCalledTimes(1)
+      time += 300_000
+      await job.tick()
+      expect(put).toHaveBeenCalledTimes(2)
+      expect((await job.status()).nextAt).toBe(time + 900_000)
+    } finally { await rm(homeDir, { recursive: true, force: true }) }
+  })
+
   it('rejects invalid intervals and protocols', () => {
     expect(validBackupPlan({ enabled: true, intervalHours: 0, retention: 1 })).toBe(false)
     expect(validBackupPlan({ enabled: true, intervalHours: 1, retention: 1,
