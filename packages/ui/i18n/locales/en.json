@@ -319,6 +319,7 @@
   "organization": "Organization",
   "proxyDetection": "Proxy Detection",
   "clean": "Clean",
+  "detectionUnknown": "Unknown",
   "networkLatency": "Network Latency",
   "average": "Average",
   "timeout": "Timeout",

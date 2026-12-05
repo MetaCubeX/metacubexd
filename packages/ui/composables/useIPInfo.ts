@@ -112,6 +112,12 @@ function parseVPNDetectionResponse(data: VPNDetectionResponse): IPInfo {
   }
 }
 
+// Clean only when the provider answered the VPN flag and nothing is flagged:
+// VPNDetection's VPN flag comes with a free key, so an answer may leave it out
+export function isCleanIP(info: IPInfo): boolean {
+  return info.isVPN === false && !info.isProxy
+}
+
 // Parse InternetData response; region, city and coordinates come with a key
 function parseInternetDataResponse(data: InternetDataResponse): IPInfo {
   return {

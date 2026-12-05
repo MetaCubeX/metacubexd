@@ -319,6 +319,7 @@
   "organization": "組織",
   "proxyDetection": "プロキシ検出",
   "clean": "クリーン",
+  "detectionUnknown": "不明",
   "networkLatency": "ネットワークレイテンシ",
   "average": "平均",
   "timeout": "タイムアウト",

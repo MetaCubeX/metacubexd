@@ -319,6 +319,7 @@
   "organization": "Организация",
   "proxyDetection": "Обнаружение прокси",
   "clean": "Чисто",
+  "detectionUnknown": "Неизвестно",
   "networkLatency": "Время отклика сети",
   "average": "Средняя",
   "timeout": "Таймаут",
