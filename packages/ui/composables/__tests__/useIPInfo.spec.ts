@@ -1,7 +1,7 @@
 import ky from 'ky'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchIPInfo } from '../useIPInfo'
+import { fetchIPInfo, isCleanIP } from '../useIPInfo'
 
 vi.mock('ky', () => ({
   default: {
@@ -46,6 +46,31 @@ describe('fetchIPInfo with vpndetection.io', () => {
       isVPN: false,
       timezone: 'Europe/Berlin',
     })
+  })
+})
+
+describe('isCleanIP', () => {
+  it('reads clean only when the VPN flag was answered', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        ip: '8.8.8.8',
+        is_tor: false,
+        is_relay: false,
+        location: {
+          country: 'US',
+          country_name: 'United States',
+          timezone: 'America/Chicago',
+        },
+        asn: { asn: 15169, name: 'Google LLC' },
+      }),
+    } as unknown as ReturnType<typeof ky.get>)
+
+    const info = await fetchIPInfo('vpndetection.io')
+
+    expect(info.isVPN).toBeUndefined()
+    expect(isCleanIP(info)).toBe(false)
+    expect(isCleanIP({ ...info, isVPN: false })).toBe(true)
+    expect(isCleanIP({ ...info, isVPN: false, isProxy: true })).toBe(false)
   })
 })
 
