@@ -10,6 +10,7 @@ import type {
   SystemProxyController,
   TunController,
 } from './types'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile as defaultReadFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -85,6 +86,13 @@ export interface ControlRouterDeps {
 
 const PREFIX = '/api/control'
 
+/** Constant-time string compare: digests have equal length, so no early exit leaks the token. */
+function safeEqual(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false
+  const digest = (v: string) => createHash('sha256').update(v).digest()
+  return timingSafeEqual(digest(given), digest(expected))
+}
+
 export function createControlRouter(deps: ControlRouterDeps): App {
   const app = createApp()
   const router = createRouter()
@@ -112,9 +120,9 @@ export function createControlRouter(deps: ControlRouterDeps): App {
   function authorized(event: H3Event): boolean {
     if (!token) return true // in-process (Electron) — no network surface
     const header = getHeader(event, 'authorization')
-    if (header === `Bearer ${token}`) return true
+    if (safeEqual(header, `Bearer ${token}`)) return true
     const q = getQuery(event)
-    if (q.token === token) return true // SSE may pass ?token=
+    if (safeEqual(q.token, token)) return true // SSE may pass ?token=
     return false
   }
 
