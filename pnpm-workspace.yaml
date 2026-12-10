@@ -49,7 +49,9 @@ catalog:
   # for brand-new packages — they do NOT bump any existing dependency, so the
   # "ZERO version bumps" rule still holds (it forbids changing the version of
   # an already-present dep, not adding a new one). Versions come from spec §1.
-  h3: ^2.0.8
+  # Pinned to h3 v1 while nitropack v2 and the agent/server routers use the h3 v1 API.
+  # Dependabot ignores semver-major updates for h3 (.github/dependabot.yml).
+  h3: ^1.15.11
   highcharts: ^13.1.1
   husky: ^9.1.7
   jsdom: ^31.0.1
