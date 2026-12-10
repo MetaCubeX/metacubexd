@@ -60,8 +60,6 @@ export interface TunControllerOptions {
    * omitted, the capability is absent (the control router 404s `/tun/uninstall`).
    */
   uninstall?: () => Promise<void>
-  /** Optional clock; defaults to Date.now (reserved for future timing). */
-  now?: () => number
 }
 
 /**

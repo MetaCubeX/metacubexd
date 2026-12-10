@@ -4,7 +4,7 @@ import type {
   HelperResponse,
   StartKernelRequest,
 } from './protocol'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { chmod, lstat, unlink } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import {
@@ -16,6 +16,16 @@ import {
 // Stable for this process, different after a service restart. This is not an
 // authentication secret and is only returned after the request authenticates.
 const PROCESS_INSTANCE_ID = randomUUID()
+
+// Cap per-connection unread buffer size so an unprivileged local user on the
+// world-writable socket cannot OOM the root helper with an unbounded frame.
+const MAX_BUFFER_BYTES = 1024 * 1024
+
+function safeEqual(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false
+  const digest = (value: string) => createHash('sha256').update(value).digest()
+  return timingSafeEqual(digest(given), digest(expected))
+}
 
 /** Result of a privileged kernel start/status query, mirrored back over IPC. */
 export interface HelperKernelResult {
@@ -35,10 +45,7 @@ export interface HelperKernelStartOptions {
 }
 
 /**
- * The privileged kernel manager the server dispatches to. The REAL implementation
- * (helper entry, B-2/B-3) privileged-spawns the bundled mihomo behind an
- * injectable spawn; server tests inject an in-memory stub so NO real process is
- * ever created.
+ * The privileged kernel manager the server dispatches to.
  */
 export interface HelperKernel {
   /** Privileged-spawn mihomo with the given paths. */
@@ -52,12 +59,6 @@ export interface HelperKernel {
 }
 
 export interface CreateHelperServerOptions {
-  /**
-   * Where to listen. mac/linux: a unix domain socket path. Windows: a named pipe
-   * path of the form `\\.\pipe\...` — node:net's createServer/listen accepts the
-   * pipe path the same way, so the dispatch logic is identical. The Windows
-   * packaging smoke test exercises the named-pipe branch on Windows CI.
-   */
   socketPath: string
   /** Per-install shared secret; requests with a mismatch are rejected. */
   secret: string
@@ -66,13 +67,7 @@ export interface CreateHelperServerOptions {
 }
 
 export interface HelperServer {
-  /** The underlying node:net server (loopback/local socket only). */
   server: Server
-  /**
-   * Stop listening and, as an anti-residual safeguard, stop the privileged
-   * kernel + tear down the TUN (the app must never be able to leave a privileged
-   * mihomo running after the helper goes away).
-   */
   close: () => Promise<void>
 }
 
@@ -113,14 +108,11 @@ async function removeStaleSocket(socketPath: string): Promise<void> {
     })
     probe.once('error', (err: NodeJS.ErrnoException) => {
       probe.destroy()
-      // Only a refused connection proves that no process is listening. Other
-      // errors (including permissions) must not remove another service's socket.
       if (err.code === 'ECONNREFUSED') resolve()
       else reject(err)
     })
   })
 
-  // A concurrent restart may have replaced it while the probe was in flight.
   const current = await lstat(socketPath)
   if (
     !current.isSocket() ||
@@ -132,26 +124,20 @@ async function removeStaleSocket(socketPath: string): Promise<void> {
   await unlink(socketPath)
 }
 
-/**
- * Build the helper-side IPC server. It listens on a LOCAL socket (unix domain
- * socket on mac/linux; a `\\.\pipe\...` named pipe on Windows). For each
- * newline-framed request it:
- *   1. validates the shared `secret` (reject on mismatch — no dispatch), then
- *   2. validates the protocol `version` (reject on mismatch, still echoing the
- *      helper's version so the client can trigger a re-install), then
- *   3. dispatches to the injected `kernel` (ping/getVersion/startKernel/
- *      stopKernel/status) and frames the result back.
- *
- * Anti-residual: on the kernel-owning client's disconnect AND on server close
- * it calls `kernel.stop()` so a vanished app cannot leave a privileged mihomo / TUN
- * hijacking the whole machine (spec §12.6). Errors from the injected kernel are
- * surfaced as `ok:false` responses — never silently swallowed.
- */
 export async function createHelperServer(
   opts: CreateHelperServerOptions,
 ): Promise<HelperServer> {
   const { socketPath, secret, kernel } = opts
   let kernelOwner: Socket | undefined
+
+  // Serialize kernel lifecycle mutations (startKernel / stopKernel / disconnect
+  // teardown) so overlapping requests cannot double-spawn and orphan a root kernel.
+  let kernelQueue: Promise<unknown> = Promise.resolve()
+  function runKernelOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = kernelQueue.then(fn, fn)
+    kernelQueue = next.catch(() => {})
+    return next
+  }
 
   function buildResponse(
     req: HelperRequest,
@@ -159,8 +145,8 @@ export async function createHelperServer(
   ): Promise<HelperResponse> {
     const version = kernel.version()
 
-    // Auth first: a bad secret must not reach any dispatch path.
-    if (req.secret !== secret) {
+    // Auth first (constant-time): a bad secret must not reach any dispatch path.
+    if (!safeEqual(req.secret, secret)) {
       return Promise.resolve({
         type: req.type,
         ok: false,
@@ -201,22 +187,44 @@ export async function createHelperServer(
           }
         case 'startKernel': {
           const { binaryPath, homeDir, configPath } = req as StartKernelRequest
-          const result = await kernel.start({ binaryPath, homeDir, configPath })
-          kernelOwner = result.running ? socket : undefined
-          if (socket.destroyed && kernelOwner === socket) {
-            kernelOwner = undefined
-            await kernel.stop()
-          }
-          return { type: req.type, ok: true, version, running: result.running }
+          return await runKernelOp(async () => {
+            const result = await kernel.start({
+              binaryPath,
+              homeDir,
+              configPath,
+            })
+            kernelOwner = result.running ? socket : undefined
+            if (socket.destroyed && kernelOwner === socket) {
+              kernelOwner = undefined
+              await kernel.stop()
+            }
+            return {
+              type: req.type,
+              ok: true,
+              version,
+              running: result.running,
+            }
+          })
         }
         case 'stopKernel':
-          await kernel.stop()
-          kernelOwner = undefined
-          return { type: req.type, ok: true, version }
+          return await runKernelOp(async () => {
+            await kernel.stop()
+            kernelOwner = undefined
+            return { type: req.type, ok: true, version }
+          })
         case 'status': {
           const result = kernel.status()
           return { type: req.type, ok: true, version, running: result.running }
         }
+        default:
+          return {
+            type: String(
+              (req as { type?: unknown }).type,
+            ) as HelperRequest['type'],
+            ok: false,
+            version,
+            error: `helper: unknown request type`,
+          }
       }
     } catch (err) {
       // Surface (never swallow) any privileged-side failure to the client.
@@ -234,6 +242,10 @@ export async function createHelperServer(
     socket.setEncoding('utf8')
 
     socket.on('data', (chunk: string) => {
+      if (buffer.length + chunk.length > MAX_BUFFER_BYTES) {
+        socket.destroy()
+        return
+      }
       buffer += chunk
       let parsed: ReturnType<typeof parseMessages<HelperRequest>>
       try {
@@ -245,7 +257,7 @@ export async function createHelperServer(
       const { messages, rest } = parsed
       buffer = rest
       for (const req of messages) {
-        if (!req || typeof req !== 'object') {
+        if (!req || typeof req !== 'object' || typeof req.type !== 'string') {
           socket.destroy()
           return
         }
@@ -258,13 +270,11 @@ export async function createHelperServer(
     // Anti-residual: a dropped client (e.g. app crash) must not leave a
     // privileged mihomo running — tear it down on disconnect.
     socket.on('close', () => {
-      // Version/liveness probes and rejected clients never own the kernel.
       if (kernelOwner === socket) {
         kernelOwner = undefined
-        void kernel.stop().catch((err) => console.error(err))
+        void runKernelOp(() => kernel.stop()).catch((err) => console.error(err))
       }
     })
-    // A socket error still ends the connection; the 'close' handler above runs.
     socket.on('error', () => {})
   }
 
@@ -274,15 +284,10 @@ export async function createHelperServer(
 
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    // On Windows these options update the named pipe's DACL; the default SYSTEM
-    // service pipe otherwise prevents an unprivileged app from writing to it.
     server.listen(
       { path: socketPath, readableAll: true, writableAll: true },
       async () => {
         try {
-          // The service runs as root, but the desktop client is unprivileged.
-          // Linux requires write permission on the socket to connect. The shared
-          // install secret authenticates requests; filesystem access alone does not.
           if (process.platform !== 'win32') await chmod(socketPath, 0o666)
         } catch (err) {
           server.close()
@@ -295,9 +300,10 @@ export async function createHelperServer(
           close() {
             return new Promise<void>((resolveClose, rejectClose) => {
               server.close(() => {
-                // Anti-residual: stop the privileged kernel when the helper goes
-                // away so no TUN/mihomo is left hijacking the machine.
-                void kernel.stop().then(resolveClose, rejectClose)
+                void runKernelOp(() => kernel.stop()).then(
+                  resolveClose,
+                  rejectClose,
+                )
               })
             })
           },

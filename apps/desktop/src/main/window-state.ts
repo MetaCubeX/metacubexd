@@ -108,8 +108,11 @@ export function loadWindowState(
 ): WindowBounds {
   if (!fs.existsSync(path)) return { ...defaults }
   try {
-    const parsed = JSON.parse(fs.readFileSync(path)) as WindowBounds
-    return sanitizeBounds(parsed, defaults)
+    const parsed: unknown = JSON.parse(fs.readFileSync(path))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...defaults }
+    }
+    return sanitizeBounds(parsed as WindowBounds, defaults)
   } catch {
     /* fall through to defaults on malformed JSON */
     return { ...defaults }

@@ -1,5 +1,9 @@
+import type { ExecFn } from './shell'
 import { Buffer } from 'node:buffer'
 import { posix, win32 } from 'node:path'
+import { psQuote, shQuote, windowsSystemRoot } from './shell'
+
+export type { ExecFn } from './shell'
 
 /**
  * Per-OS privileged-helper install / uninstall — COMMAND GENERATION ONLY (spec
@@ -15,14 +19,6 @@ import { posix, win32 } from 'node:path'
  * Real service install / elevation / privileged run is verified ONLY on real
  * machines (B-3 + user smoke), NOT here.
  */
-
-/**
- * Injected un-elevated command runner (mirrors `promisify(child_process.exec)`).
- * Used for the cheap `isInstalled()` probe, which never needs privilege.
- */
-export type ExecFn = (
-  cmd: string,
-) => Promise<{ stdout: string; stderr: string }>
 
 /**
  * Injected elevation runner: takes a single shell script and runs it with
@@ -174,14 +170,6 @@ Restart=on-failure
 WantedBy=multi-user.target`
 }
 
-/**
- * Single-quote a string for safe inclusion in a POSIX `sh -c` heredoc/command.
- * Wrap in single quotes and escape embedded single quotes the standard way.
- */
-function shQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 /** systemd has its own quoting, specifier and (ExecStart only) env expansion. */
 function systemdQuote(value: string, command = false): string {
   const escaped = value
@@ -191,10 +179,6 @@ function systemdQuote(value: string, command = false): string {
     .replaceAll('\r', '\\r')
     .replaceAll('%', '%%')
   return `"${command ? escaped.replaceAll('$', () => '$$') : escaped}"`
-}
-
-function psQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`
 }
 
 /** A real SCM entry point: Electron/Node alone cannot be an sc.exe service. */
@@ -482,7 +466,7 @@ export function createHelperInstaller(
 
   async function winIsInstalled(): Promise<boolean> {
     try {
-      const root = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+      const root = windowsSystemRoot()
       const { stdout } = await exec(
         `"${root}\\System32\\sc.exe" query ${serviceName}`,
       )

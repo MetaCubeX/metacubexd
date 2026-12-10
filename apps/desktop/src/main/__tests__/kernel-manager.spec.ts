@@ -170,5 +170,59 @@ describe('createKernelManager', () => {
       expect(setBinaryPath).not.toHaveBeenCalled()
       expect(restart).not.toHaveBeenCalled()
     })
+
+    it('rejects path-traversal or malformed version tags before downloading', async () => {
+      const { supervisor, setBinaryPath, restart } = makeSupervisor('v1.19.10')
+      const fetchKernel = vi.fn()
+      const writeOverride = vi.fn()
+      const mgr = createKernelManager({
+        supervisor,
+        os: 'darwin',
+        arch: 'arm64',
+        kernelsDir: '/data/kernels',
+        overridePath: '/data/mihomo-bin-override.txt',
+        fetchKernel,
+        writeOverride,
+        listVersions: vi.fn(),
+      })
+
+      for (const bad of ['../evil', 'v1.0-../../evil#foo', 'latest']) {
+        await expect(mgr.switch(bad)).rejects.toThrow('invalid version tag')
+      }
+      expect(fetchKernel).not.toHaveBeenCalled()
+      expect(writeOverride).not.toHaveBeenCalled()
+      expect(setBinaryPath).not.toHaveBeenCalled()
+      expect(restart).not.toHaveBeenCalled()
+    })
+
+    it('invokes onBinarySwitched and custom restartKernel hook when provided', async () => {
+      const { supervisor, setBinaryPath, restart } = makeSupervisor('v1.19.10')
+      const onBinarySwitched = vi.fn()
+      const restartKernel = vi.fn(async () => {})
+      const mgr = createKernelManager({
+        supervisor,
+        os: 'darwin',
+        arch: 'arm64',
+        kernelsDir: '/data/kernels',
+        overridePath: '/data/mihomo-bin-override.txt',
+        fetchKernel: vi.fn(async () => ({
+          binPath: '/data/kernels/v1.19.27/mihomo',
+        })),
+        writeOverride: vi.fn(async () => {}),
+        listVersions: vi.fn(),
+        onBinarySwitched,
+        restartKernel,
+      })
+
+      await mgr.switch('v1.19.27')
+      expect(setBinaryPath).toHaveBeenCalledWith(
+        '/data/kernels/v1.19.27/mihomo',
+      )
+      expect(onBinarySwitched).toHaveBeenCalledWith(
+        '/data/kernels/v1.19.27/mihomo',
+      )
+      expect(restartKernel).toHaveBeenCalledOnce()
+      expect(restart).not.toHaveBeenCalled()
+    })
   })
 })

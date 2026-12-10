@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   fetchKernel as defaultFetchKernel,
+  isVersionTag,
   listMihomoVersions,
   MIHOMO_VERSION,
 } from '@metacubexd/agent'
@@ -40,6 +41,10 @@ export interface KernelManagerOptions {
   githubToken?: string
   /** Injected override writer; defaults to fs.writeFile (utf8). */
   writeOverride?: WriteOverrideFn
+  /** Optional callback invoked when a new binary path is active (updates TUN runtime). */
+  onBinarySwitched?: (binPath: string) => void
+  /** Optional owner-aware restart hook (preserves TUN mode when active). */
+  restartKernel?: () => Promise<void>
 }
 
 const defaultWriteOverride: WriteOverrideFn = (path, binPath) =>
@@ -47,11 +52,7 @@ const defaultWriteOverride: WriteOverrideFn = (path, binPath) =>
 
 /**
  * Build the desktop KernelManager: enumerate installable mihomo versions and
- * switch the active kernel binary. Switching = download the requested release,
- * persist the path to the cold-start override file, then live-swap the running
- * supervisor (setBinaryPath + restart). All side effects (download / fs write /
- * supervisor) are injectable so tests assert the call sequence without touching
- * the network or filesystem.
+ * switch the active kernel binary.
  */
 export function createKernelManager(opts: KernelManagerOptions): KernelManager {
   const fetchKernel = opts.fetchKernel ?? defaultFetchKernel
@@ -70,6 +71,9 @@ export function createKernelManager(opts: KernelManagerOptions): KernelManager {
       }
     },
     async switch(version) {
+      if (!isVersionTag(version)) {
+        throw new Error(`kernel-manager: invalid version tag: ${version}`)
+      }
       const destDir = join(opts.kernelsDir, version)
       const { binPath } = await fetchKernel(opts.os, opts.arch, destDir, {
         version,
@@ -78,7 +82,12 @@ export function createKernelManager(opts: KernelManagerOptions): KernelManager {
       // boots the newly downloaded kernel next time.
       await writeOverride(opts.overridePath, binPath)
       opts.supervisor.setBinaryPath(binPath)
-      await opts.supervisor.restart()
+      opts.onBinarySwitched?.(binPath)
+      if (opts.restartKernel) {
+        await opts.restartKernel()
+      } else {
+        await opts.supervisor.restart()
+      }
     },
   }
 }

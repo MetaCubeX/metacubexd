@@ -1,22 +1,9 @@
 import type { SystemProxyController } from '@metacubexd/agent/types'
-import { exec as nodeExec, execFile as nodeExecFile } from 'node:child_process'
+import type { ExecFileFn } from './helper/shell'
+import { execFile as nodeExecFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
-/**
- * Injected command runner. Mirrors `promisify(child_process.exec)` so tests can
- * substitute a recorder and assert the exact command strings issued — no test
- * ever shells out to the real OS. The default runs the real exec.
- */
-export type ExecFn = (
-  cmd: string,
-) => Promise<{ stdout: string; stderr: string }>
-
-const defaultExec: ExecFn = promisify(nodeExec)
-
-export type ExecFileFn = (
-  file: string,
-  args: string[],
-) => Promise<{ stdout: string; stderr: string }>
+export type { ExecFileFn } from './helper/shell'
 
 const defaultExecFile: ExecFileFn = promisify(nodeExecFile)
 
@@ -34,22 +21,25 @@ function splitWhitespace(value: string): string[] {
   return fields
 }
 
+/** Escape a string for a GVariant single-quoted element inside `gsettings` `as` arrays. */
+function gvariantString(value: string): string {
+  return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
+}
+
 export interface SystemProxyControllerOptions {
   host: string
   port: number
   /** Defaults to process.platform. */
   platform?: NodeJS.Platform
-  /** Injected runner; defaults to promisify(child_process.exec). */
-  exec?: ExecFn
-  /** Argument-array runner for macOS: values never pass through a shell. */
+  /** Argument-array runner: OS proxy values never pass through a shell. */
   execFile?: ExecFileFn
 }
 
 /**
  * Build a per-OS SystemProxyController that points the system proxy at
- * `host:port`. OS specifics (networksetup / reg / gsettings) live here; the
- * shared UI reaches this through the agent's capability-gated /api/control
- * routes. All side effects go through the injected `exec`.
+ * `host:port`. OS specifics (networksetup / reg / gsettings) live here and
+ * execute via `execFile` argument arrays so user-editable bypass/PAC inputs
+ * never pass through a shell.
  *
  * NOTE: a system proxy left pointing at a stopped loopback port kills internet
  * for the whole machine — callers MUST disable() on quit.
@@ -59,9 +49,10 @@ export function createSystemProxyController(
 ): SystemProxyController {
   const { host, port } = opts
   const platform = opts.platform ?? process.platform
-  const exec = opts.exec ?? defaultExec
   const execFile = opts.execFile ?? defaultExecFile
   const networksetup = (...args: string[]) => execFile('networksetup', args)
+  const reg = (...args: string[]) => execFile('reg', args)
+  const gsettings = (...args: string[]) => execFile('gsettings', args)
 
   // Last applied bypass list, surfaced via describe().
   let lastBypass: string[] = []
@@ -156,34 +147,62 @@ export function createSystemProxyController(
     })
   }
 
-  // ---- Windows (reg) ----
+  // ---- Windows (reg via execFile — no cmd.exe shell) ----
 
   const WIN_KEY =
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
 
-  // Quote REG_SZ /d payloads for cmd.exe + reg.exe. Without quotes, CIDR
-  // suffixes (`/8`) look like extra reg switches and `<local>` is treated as
-  // input redirection — both make enable() throw a 500 on Windows (#2116).
-  // Embedded quotes use cmd's `""` escape (not bash-style `\"`).
-  function winRegSz(value: string): string {
-    return `"${value.replaceAll('"', '""')}"`
-  }
-
   async function winEnable(bypass: string[]): Promise<void> {
-    await exec(
-      `reg add "${WIN_KEY}" /v ProxyServer /t REG_SZ /d ${winRegSz(`${host}:${port}`)} /f`,
+    await reg(
+      'add',
+      WIN_KEY,
+      '/v',
+      'ProxyServer',
+      '/t',
+      'REG_SZ',
+      '/d',
+      `${host}:${port}`,
+      '/f',
     )
-    await exec(`reg add "${WIN_KEY}" /v ProxyEnable /t REG_DWORD /d 1 /f`)
+    await reg(
+      'add',
+      WIN_KEY,
+      '/v',
+      'ProxyEnable',
+      '/t',
+      'REG_DWORD',
+      '/d',
+      '1',
+      '/f',
+    )
     if (bypass.length > 0) {
       const override = [...bypass, '<local>'].join(';')
-      await exec(
-        `reg add "${WIN_KEY}" /v ProxyOverride /t REG_SZ /d ${winRegSz(override)} /f`,
+      await reg(
+        'add',
+        WIN_KEY,
+        '/v',
+        'ProxyOverride',
+        '/t',
+        'REG_SZ',
+        '/d',
+        override,
+        '/f',
       )
     }
   }
 
   async function winDisable(): Promise<void> {
-    await exec(`reg add "${WIN_KEY}" /v ProxyEnable /t REG_DWORD /d 0 /f`)
+    await reg(
+      'add',
+      WIN_KEY,
+      '/v',
+      'ProxyEnable',
+      '/t',
+      'REG_DWORD',
+      '/d',
+      '0',
+      '/f',
+    )
     // Anti-lockout: also clear any PAC/auto-config URL.
     await winDisableAutoProxy()
   }
@@ -191,26 +210,45 @@ export function createSystemProxyController(
   async function winSetAutoProxy(url: string): Promise<void> {
     // PAC and the fixed proxy are mutually exclusive in intent — point
     // AutoConfigURL at the PAC file and turn the manual proxy off.
-    await exec(
-      `reg add "${WIN_KEY}" /v AutoConfigURL /t REG_SZ /d ${winRegSz(url)} /f`,
+    await reg(
+      'add',
+      WIN_KEY,
+      '/v',
+      'AutoConfigURL',
+      '/t',
+      'REG_SZ',
+      '/d',
+      url,
+      '/f',
     )
-    await exec(`reg add "${WIN_KEY}" /v ProxyEnable /t REG_DWORD /d 0 /f`)
+    await reg(
+      'add',
+      WIN_KEY,
+      '/v',
+      'ProxyEnable',
+      '/t',
+      'REG_DWORD',
+      '/d',
+      '0',
+      '/f',
+    )
   }
 
   async function winDisableAutoProxy(): Promise<void> {
+    // Check existence before deleting: `reg delete` exits 1 with a locale-specific
+    // error message when AutoConfigURL is absent, so matching English stderr text
+    // breaks on non-English Windows installs.
     try {
-      await exec(`reg delete "${WIN_KEY}" /v AutoConfigURL /f`)
-    } catch (err) {
-      // Fresh installs often have no AutoConfigURL — treat missing as already
-      // cleared so disable()/quit never 500 on a clean machine.
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!msg.toLowerCase().includes('unable to find')) throw err
+      await reg('query', WIN_KEY, '/v', 'AutoConfigURL')
+    } catch {
+      return
     }
+    await reg('delete', WIN_KEY, '/v', 'AutoConfigURL', '/f')
   }
 
   async function winIsEnabled(): Promise<boolean> {
     try {
-      const { stdout } = await exec(`reg query "${WIN_KEY}" /v ProxyEnable`)
+      const { stdout } = await reg('query', WIN_KEY, '/v', 'ProxyEnable')
       return stdout.split('\n').some((line) => {
         const [name, type, value] = splitWhitespace(line)
         return (
@@ -224,42 +262,41 @@ export function createSystemProxyController(
     }
   }
 
-  // ---- Linux (GNOME / gsettings only) ----
-  // Covers the GNOME desktop via gsettings; other desktop environments
-  // (KDE, etc.) are NOT handled here.
+  // ---- Linux (GNOME / gsettings via execFile — no shell) ----
 
   async function linuxEnable(bypass: string[]): Promise<void> {
-    await exec("gsettings set org.gnome.system.proxy mode 'manual'")
+    await gsettings('set', 'org.gnome.system.proxy', 'mode', 'manual')
     for (const scheme of ['http', 'https', 'socks'] as const) {
-      await exec(
-        `gsettings set org.gnome.system.proxy.${scheme} host '${host}'`,
+      await gsettings('set', `org.gnome.system.proxy.${scheme}`, 'host', host)
+      await gsettings(
+        'set',
+        `org.gnome.system.proxy.${scheme}`,
+        'port',
+        String(port),
       )
-      await exec(`gsettings set org.gnome.system.proxy.${scheme} port ${port}`)
     }
     if (bypass.length > 0) {
-      const literal = `[${bypass.map((h) => `'${h}'`).join(', ')}]`
-      await exec(
-        `gsettings set org.gnome.system.proxy ignore-hosts "${literal}"`,
-      )
+      const literal = `[${bypass.map(gvariantString).join(', ')}]`
+      await gsettings('set', 'org.gnome.system.proxy', 'ignore-hosts', literal)
     }
   }
 
   async function linuxDisable(): Promise<void> {
     // mode 'none' clears both manual and auto (PAC) proxy — anti-lockout safe.
-    await exec("gsettings set org.gnome.system.proxy mode 'none'")
+    await gsettings('set', 'org.gnome.system.proxy', 'mode', 'none')
   }
 
   async function linuxSetAutoProxy(url: string): Promise<void> {
-    await exec("gsettings set org.gnome.system.proxy mode 'auto'")
-    await exec(`gsettings set org.gnome.system.proxy autoconfig-url '${url}'`)
+    await gsettings('set', 'org.gnome.system.proxy', 'mode', 'auto')
+    await gsettings('set', 'org.gnome.system.proxy', 'autoconfig-url', url)
   }
 
   async function linuxDisableAutoProxy(): Promise<void> {
-    await exec("gsettings set org.gnome.system.proxy mode 'none'")
+    await gsettings('set', 'org.gnome.system.proxy', 'mode', 'none')
   }
 
   async function linuxIsEnabled(): Promise<boolean> {
-    const { stdout } = await exec('gsettings get org.gnome.system.proxy mode')
+    const { stdout } = await gsettings('get', 'org.gnome.system.proxy', 'mode')
     return stdout.trim() === "'manual'"
   }
 

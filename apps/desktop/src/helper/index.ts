@@ -294,7 +294,22 @@ export async function main(
   const secret = resolveHelperSecret(env, readSecretFile)
 
   const kernel = createPrivilegedKernel()
-  await createHelperServer({ socketPath, secret, kernel })
+  const server = await createHelperServer({ socketPath, secret, kernel })
+
+  // Anti-residual: when LaunchDaemon / systemd stops the helper service,
+  // tear down the privileged Mihomo process cleanly before exiting so the
+  // machine is never left routing into an orphaned TUN interface.
+  let shuttingDown = false
+  const shutdown = (): void => {
+    if (shuttingDown) return
+    shuttingDown = true
+    void server
+      .close()
+      .catch((err) => console.error(err))
+      .finally(() => process.exit(0))
+  }
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
 }
 
 // Run only when executed as the helper entry (not when imported by a test).

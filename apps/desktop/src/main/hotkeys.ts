@@ -46,9 +46,6 @@ const ACTION_KEYS: readonly (keyof HotkeyActions)[] = [
   'toggleWindow',
 ]
 
-/** The action list, exported for the settings IPC/UI to iterate. */
-export const HOTKEY_ACTION_KEYS = ACTION_KEYS
-
 /** One accelerator that could not be registered (taken by another app / invalid). */
 export interface FailedHotkey {
   action: keyof HotkeyActions

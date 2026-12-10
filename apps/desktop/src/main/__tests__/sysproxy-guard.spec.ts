@@ -161,4 +161,37 @@ describe('createSysproxyGuard', () => {
 
     expect(enable).not.toHaveBeenCalled()
   })
+
+  it('catches errors via onError and skips overlapping in-flight ticks', async () => {
+    const timers = fakeTimers()
+    const onError = vi.fn()
+    let rejectFirst!: (err: Error) => void
+    let calls = 0
+    const { controller } = fakeController(() => {
+      calls++
+      if (calls === 1) {
+        return new Promise<boolean>((_r, reject) => {
+          rejectFirst = reject
+        })
+      }
+      return Promise.resolve(true)
+    })
+    const guard = createSysproxyGuard({
+      controller,
+      intervalMs: 1000,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      onError,
+    })
+
+    guard.start()
+    timers.tick()
+    timers.tick() // ignored while first tick is still in flight
+    expect(calls).toBe(1)
+
+    rejectFirst(new Error('os error'))
+    await new Promise((r) => setImmediate(r))
+    expect(onError).toHaveBeenCalledWith(expect.any(Error))
+    guard.stop()
+  })
 })

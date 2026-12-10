@@ -256,6 +256,7 @@ export function createTray(deps: TrayDeps): Tray {
       activeProfileId = id
     } catch {
       /* the injected activate notifies; refreshProfiles re-syncs */
+      refreshProfiles()
     }
     rebuild()
   }
@@ -300,6 +301,7 @@ export function createTray(deps: TrayDeps): Tray {
       }
     } catch {
       /* best-effort; refreshTun below re-syncs with reality */
+      refreshTun()
     }
     rebuild()
     // The toggle mutated control-owned state — tell the open panel to re-read it
@@ -445,8 +447,9 @@ export function createTray(deps: TrayDeps): Tray {
     tray.setToolTip(
       segments.length ? `MetaCubeXD — ${segments.join(' · ')}` : 'MetaCubeXD',
     )
-    // Re-sync the current mode + system-proxy/TUN/profile/group state in the
-    // background (don't block the first paint).
+  }
+
+  const refreshAll = () => {
     refreshMode()
     refreshSysProxy()
     refreshTun()
@@ -455,20 +458,22 @@ export function createTray(deps: TrayDeps): Tray {
   }
 
   rebuild()
+  refreshAll()
   // Keep the status line + enablement fresh as the kernel starts/stops/crashes.
-  deps.onKernelState?.(rebuild)
-  // The menu otherwise only rebuilds on a tray click / kernel event, so a mode,
-  // group, system-proxy or TUN change made in the panel (or by an external
-  // Clash client) would never reach the cached tray state. Re-run the live
-  // probes on a light cadence — each is a no-op unless the state actually
-  // changed, so the menu converges without flicker. (#2148)
-  setInterval(() => {
-    refreshMode()
-    refreshSysProxy()
-    refreshTun()
-    refreshProfiles()
-    refreshGroups()
+  deps.onKernelState?.(() => {
+    rebuild()
+    refreshAll()
+  })
+  // Re-run the live probes on a light cadence — each is a no-op unless the
+  // state actually changed, so the menu converges without flicker. (#2148)
+  const pollTimer = setInterval(() => {
+    if (typeof tray.isDestroyed === 'function' && tray.isDestroyed()) {
+      clearInterval(pollTimer)
+      return
+    }
+    refreshAll()
   }, 5000)
+  pollTimer.unref?.()
   tray.on('click', () => deps.showWindow())
   return tray
 }

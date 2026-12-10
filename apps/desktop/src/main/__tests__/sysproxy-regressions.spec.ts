@@ -1,42 +1,31 @@
-import { spawnSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
 import { createSystemProxyController } from '../sysproxy'
 import { DEFAULT_SYSPROXY_BYPASS } from '../sysproxy-config'
 
 describe('macOS system proxy command boundaries', () => {
-  it.skipIf(process.platform === 'win32')(
-    'passes the default bypass list as literal arguments',
-    async () => {
-      const calls: string[][] = []
-      const services = 'Network services\nWi-Fi\n'
-      const controller = createSystemProxyController({
-        host: '127.0.0.1',
-        port: 7890,
-        platform: 'darwin',
-        // Check legacy commands without executing networksetup. This reproduces
-        // the default <local> redirection failure on the previous implementation.
-        exec: async (command) => {
-          const parsed = spawnSync('/bin/sh', ['-n'], { input: command })
-          if (parsed.status !== 0) throw new Error(parsed.stderr.toString())
-          return { stdout: services, stderr: '' }
-        },
-        execFile: async (file, args) => {
-          calls.push([file, ...args])
-          return { stdout: services, stderr: '' }
-        },
-      })
+  it('passes the default bypass list as literal arguments', async () => {
+    const calls: string[][] = []
+    const services = 'Network services\nWi-Fi\n'
+    const controller = createSystemProxyController({
+      host: '127.0.0.1',
+      port: 7890,
+      platform: 'darwin',
+      execFile: async (file, args) => {
+        calls.push([file, ...args])
+        return { stdout: services, stderr: '' }
+      },
+    })
 
-      await expect(
-        controller.enable([...DEFAULT_SYSPROXY_BYPASS]),
-      ).resolves.toBeUndefined()
-      expect(calls).toContainEqual([
-        'networksetup',
-        '-setproxybypassdomains',
-        'Wi-Fi',
-        ...DEFAULT_SYSPROXY_BYPASS,
-      ])
-    },
-  )
+    await expect(
+      controller.enable([...DEFAULT_SYSPROXY_BYPASS]),
+    ).resolves.toBeUndefined()
+    expect(calls).toContainEqual([
+      'networksetup',
+      '-setproxybypassdomains',
+      'Wi-Fi',
+      ...DEFAULT_SYSPROXY_BYPASS,
+    ])
+  })
 
   it('rolls back every touched service if configuring a later service fails', async () => {
     const calls: string[][] = []
@@ -56,11 +45,6 @@ describe('macOS system proxy command boundaries', () => {
       host: '127.0.0.1',
       port: 7890,
       platform: 'darwin',
-      exec: async (command) => {
-        if (command.includes('-setsecurewebproxystate "Thunderbolt Bridge" on'))
-          throw new Error('networksetup failed')
-        return { stdout: services, stderr: '' }
-      },
       execFile: async (_file, args) => run(args),
     })
 
@@ -87,7 +71,6 @@ describe('macOS system proxy command boundaries', () => {
       host: '127.0.0.1',
       port: 7890,
       platform: 'darwin',
-      exec: async () => ({ stdout: '', stderr: '' }),
       execFile,
     })
     await controller.enable([bypass])

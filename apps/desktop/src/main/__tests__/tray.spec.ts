@@ -91,7 +91,7 @@ function findItem(
 /** Locate the Proxy Mode submenu's radio items. */
 function proxyModeItems(): MenuItemConstructorOptions[] {
   const submenu = findItem(lastTemplate(), 'Proxy Mode')?.submenu
-  if (!Array.isArray(submenu)) throw new Error('Proxy Mode submenu missing')
+  if (!Array.isArray(submenu)) throw new TypeError('Proxy Mode submenu missing')
   return submenu
 }
 
@@ -517,7 +517,7 @@ describe('createTray profiles submenu', () => {
 
   function profileItems(): MenuItemConstructorOptions[] {
     const submenu = findItem(lastTemplate(), 'Profiles')?.submenu
-    if (!Array.isArray(submenu)) throw new Error('Profiles submenu missing')
+    if (!Array.isArray(submenu)) throw new TypeError('Profiles submenu missing')
     return submenu
   }
 
@@ -654,10 +654,11 @@ describe('createTray proxy-groups submenu', () => {
       expect(findItem(lastTemplate(), 'Proxy Groups')).toBeTruthy()
     })
     const groups = findItem(lastTemplate(), 'Proxy Groups')?.submenu
-    if (!Array.isArray(groups)) throw new Error('Proxy Groups submenu missing')
+    if (!Array.isArray(groups))
+      throw new TypeError('Proxy Groups submenu missing')
     const auto = groups.find((g) => g.label === 'Auto')
     const nodes = auto?.submenu
-    if (!Array.isArray(nodes)) throw new Error('Auto submenu missing')
+    if (!Array.isArray(nodes)) throw new TypeError('Auto submenu missing')
     expect(nodes.map((n) => n.label)).toEqual(['HK', 'JP'])
     expect(nodes.find((n) => n.label === 'HK')?.checked).toBe(true)
     expect(nodes.find((n) => n.label === 'JP')?.checked).toBe(false)

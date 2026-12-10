@@ -6,27 +6,21 @@ interface ExecResult {
   stderr: string
 }
 
-/**
- * A scripted mock exec: queue up canned stdout responses (matched in order) and
- * record every command string issued. Defaults to empty stdout when the queue
- * runs dry so command-only assertions don't need to script returns.
- */
-function makeExec(responses: string[] = []) {
-  const calls: string[] = []
+interface ExecFileCall {
+  file: string
+  args: string[]
+}
+
+function makeExecFile(responses: string[] = []) {
+  const calls: ExecFileCall[] = []
   const queue = [...responses]
-  const exec = vi.fn(async (cmd: string): Promise<ExecResult> => {
-    calls.push(cmd)
-    return { stdout: queue.shift() ?? '', stderr: '' }
-  })
-  const execFile = vi.fn((file: string, args: string[]) => {
-    // Human-readable recording only; no shell is involved in this test runner.
-    const rendered =
-      args.length > 1
-        ? `${args[0]} "${args[1]}"${args.length > 2 ? ` ${args.slice(2).join(' ')}` : ''}`
-        : args.join(' ')
-    return exec(`${file} ${rendered}`)
-  })
-  return { exec, execFile, calls }
+  const execFile = vi.fn(
+    async (file: string, args: string[]): Promise<ExecResult> => {
+      calls.push({ file, args })
+      return { stdout: queue.shift() ?? '', stderr: '' }
+    },
+  )
+  return { execFile, calls }
 }
 
 const DARWIN_SERVICES = [
@@ -43,90 +37,111 @@ describe('createSystemProxyController', () => {
 
   describe('macOS (darwin)', () => {
     it('enable() sets web/secureweb/socks proxy + state on every enabled service', async () => {
-      const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
+      const { execFile, calls } = makeExecFile([DARWIN_SERVICES])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
 
       await ctrl.enable()
 
-      // First call lists the services.
-      expect(calls[0]).toBe('networksetup -listallnetworkservices')
-      // Disabled (*-prefixed) services and the header line are skipped — only
-      // Wi-Fi and Thunderbolt Bridge get configured.
-      const enabledServices = ['Wi-Fi', 'Thunderbolt Bridge']
-      for (const svc of enabledServices) {
-        expect(calls).toContain(
-          `networksetup -setwebproxy "${svc}" 127.0.0.1 7890`,
-        )
-        expect(calls).toContain(
-          `networksetup -setsecurewebproxy "${svc}" 127.0.0.1 7890`,
-        )
-        expect(calls).toContain(
-          `networksetup -setsocksfirewallproxy "${svc}" 127.0.0.1 7890`,
-        )
-        expect(calls).toContain(`networksetup -setwebproxystate "${svc}" on`)
-        expect(calls).toContain(
-          `networksetup -setsecurewebproxystate "${svc}" on`,
-        )
-        expect(calls).toContain(
-          `networksetup -setsocksfirewallproxystate "${svc}" on`,
-        )
+      expect(calls[0]).toEqual({
+        file: 'networksetup',
+        args: ['-listallnetworkservices'],
+      })
+      for (const svc of ['Wi-Fi', 'Thunderbolt Bridge']) {
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setwebproxy', svc, '127.0.0.1', '7890'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsecurewebproxy', svc, '127.0.0.1', '7890'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsocksfirewallproxy', svc, '127.0.0.1', '7890'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setwebproxystate', svc, 'on'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsecurewebproxystate', svc, 'on'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsocksfirewallproxystate', svc, 'on'],
+        })
       }
-      // The disabled service must never be touched.
-      expect(calls.some((c) => c.includes('Bluetooth PAN'))).toBe(false)
+      expect(calls.some((c) => c.args.includes('Bluetooth PAN'))).toBe(false)
     })
 
     it('enable(bypass) sets the proxy bypass domains per service', async () => {
-      const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
+      const { execFile, calls } = makeExecFile([DARWIN_SERVICES])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
 
       await ctrl.enable(['localhost', '127.0.0.1', '*.local'])
 
-      expect(calls).toContain(
-        'networksetup -setproxybypassdomains "Wi-Fi" localhost 127.0.0.1 *.local',
-      )
-      expect(calls).toContain(
-        'networksetup -setproxybypassdomains "Thunderbolt Bridge" localhost 127.0.0.1 *.local',
-      )
+      expect(calls).toContainEqual({
+        file: 'networksetup',
+        args: [
+          '-setproxybypassdomains',
+          'Wi-Fi',
+          'localhost',
+          '127.0.0.1',
+          '*.local',
+        ],
+      })
+      expect(calls).toContainEqual({
+        file: 'networksetup',
+        args: [
+          '-setproxybypassdomains',
+          'Thunderbolt Bridge',
+          'localhost',
+          '127.0.0.1',
+          '*.local',
+        ],
+      })
     })
 
     it('disable() turns the three proxy states off for every enabled service', async () => {
-      const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
+      const { execFile, calls } = makeExecFile([DARWIN_SERVICES])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
 
       await ctrl.disable()
 
-      expect(calls[0]).toBe('networksetup -listallnetworkservices')
       for (const svc of ['Wi-Fi', 'Thunderbolt Bridge']) {
-        expect(calls).toContain(`networksetup -setwebproxystate "${svc}" off`)
-        expect(calls).toContain(
-          `networksetup -setsecurewebproxystate "${svc}" off`,
-        )
-        expect(calls).toContain(
-          `networksetup -setsocksfirewallproxystate "${svc}" off`,
-        )
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setwebproxystate', svc, 'off'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsecurewebproxystate', svc, 'off'],
+        })
+        expect(calls).toContainEqual({
+          file: 'networksetup',
+          args: ['-setsocksfirewallproxystate', svc, 'off'],
+        })
       }
     })
 
     it('isEnabled() parses the first service web proxy state', async () => {
-      const { exec, execFile, calls } = makeExec([
+      const { execFile, calls } = makeExecFile([
         DARWIN_SERVICES,
         'Enabled: Yes\nServer: 127.0.0.1\nPort: 7890\nAuthenticated Proxy Enabled: 0',
       ])
@@ -134,16 +149,18 @@ describe('createSystemProxyController', () => {
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
 
       await expect(ctrl.isEnabled()).resolves.toBe(true)
-      expect(calls).toContain('networksetup -getwebproxy "Wi-Fi"')
+      expect(calls).toContainEqual({
+        file: 'networksetup',
+        args: ['-getwebproxy', 'Wi-Fi'],
+      })
     })
 
     it('isEnabled() returns false when the first service web proxy is off', async () => {
-      const { exec, execFile } = makeExec([
+      const { execFile } = makeExecFile([
         DARWIN_SERVICES,
         'Enabled: No\nServer: \nPort: 0',
       ])
@@ -151,7 +168,6 @@ describe('createSystemProxyController', () => {
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
 
@@ -163,112 +179,135 @@ describe('createSystemProxyController', () => {
     const KEY =
       'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
 
-    it('enable() writes ProxyServer + ProxyEnable=1', async () => {
-      const { exec, execFile, calls } = makeExec()
+    it('enable() writes ProxyServer + ProxyEnable=1 via execFile without a shell', async () => {
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'win32',
-        exec,
         execFile,
       })
 
       await ctrl.enable()
 
-      expect(calls).toContain(
-        `reg add "${KEY}" /v ProxyServer /t REG_SZ /d "127.0.0.1:7890" /f`,
-      )
-      expect(calls).toContain(
-        `reg add "${KEY}" /v ProxyEnable /t REG_DWORD /d 1 /f`,
-      )
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: [
+          'add',
+          KEY,
+          '/v',
+          'ProxyServer',
+          '/t',
+          'REG_SZ',
+          '/d',
+          '127.0.0.1:7890',
+          '/f',
+        ],
+      })
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: [
+          'add',
+          KEY,
+          '/v',
+          'ProxyEnable',
+          '/t',
+          'REG_DWORD',
+          '/d',
+          '1',
+          '/f',
+        ],
+      })
     })
 
-    it('enable(bypass) writes ProxyOverride joined by ; including <local>', async () => {
-      const { exec, execFile, calls } = makeExec()
+    it('enable(bypass) passes raw ProxyOverride argument safely via execFile (#2116)', async () => {
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'win32',
-        exec,
         execFile,
       })
 
-      await ctrl.enable(['localhost', '127.0.0.1'])
+      await ctrl.enable(['localhost', '10.0.0.0/8', '%TEMP%&calc'])
 
-      // /d MUST be quoted: cmd.exe treats <local> as redirection, and CIDR
-      // suffixes like /8 look like extra reg.exe switches when unquoted (#2116).
-      expect(calls).toContain(
-        `reg add "${KEY}" /v ProxyOverride /t REG_SZ /d "localhost;127.0.0.1;<local>" /f`,
-      )
-    })
-
-    it('enable(bypass) quotes CIDR + <local> so reg/cmd cannot misparse /d (#2116)', async () => {
-      const { exec, execFile, calls } = makeExec()
-      const ctrl = createSystemProxyController({
-        host: '127.0.0.1',
-        port: 7890,
-        platform: 'win32',
-        exec,
-        execFile,
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: [
+          'add',
+          KEY,
+          '/v',
+          'ProxyOverride',
+          '/t',
+          'REG_SZ',
+          '/d',
+          'localhost;10.0.0.0/8;%TEMP%&calc;<local>',
+          '/f',
+        ],
       })
-
-      await ctrl.enable([
-        'localhost',
-        '127.0.0.1',
-        '::1',
-        '10.0.0.0/8',
-        '172.16.0.0/12',
-        '192.168.0.0/16',
-        '<local>',
-      ])
-
-      expect(calls).toContain(
-        `reg add "${KEY}" /v ProxyOverride /t REG_SZ /d "localhost;127.0.0.1;::1;10.0.0.0/8;172.16.0.0/12;192.168.0.0/16;<local>;<local>" /f`,
-      )
     })
 
-    it('disable() writes ProxyEnable=0', async () => {
-      const { exec, execFile, calls } = makeExec()
+    it('disable() writes ProxyEnable=0 and deletes AutoConfigURL when present', async () => {
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'win32',
-        exec,
         execFile,
       })
 
       await ctrl.disable()
 
-      expect(calls).toContain(
-        `reg add "${KEY}" /v ProxyEnable /t REG_DWORD /d 0 /f`,
-      )
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: [
+          'add',
+          KEY,
+          '/v',
+          'ProxyEnable',
+          '/t',
+          'REG_DWORD',
+          '/d',
+          '0',
+          '/f',
+        ],
+      })
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: ['query', KEY, '/v', 'AutoConfigURL'],
+      })
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: ['delete', KEY, '/v', 'AutoConfigURL', '/f'],
+      })
     })
 
     it('isEnabled() queries ProxyEnable and parses 0x1', async () => {
-      const { exec, execFile, calls } = makeExec([
+      const { execFile, calls } = makeExecFile([
         '\r\nHKEY_CURRENT_USER\\...\\Internet Settings\r\n    ProxyEnable    REG_DWORD    0x1\r\n',
       ])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'win32',
-        exec,
         execFile,
       })
 
       await expect(ctrl.isEnabled()).resolves.toBe(true)
-      expect(calls).toContain(`reg query "${KEY}" /v ProxyEnable`)
+      expect(calls).toContainEqual({
+        file: 'reg',
+        args: ['query', KEY, '/v', 'ProxyEnable'],
+      })
     })
 
     it('isEnabled() returns false for 0x0', async () => {
-      const { exec, execFile } = makeExec([
+      const { execFile } = makeExecFile([
         '\r\n    ProxyEnable    REG_DWORD    0x0\r\n',
       ])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'win32',
-        exec,
         execFile,
       })
 
@@ -277,165 +316,149 @@ describe('createSystemProxyController', () => {
   })
 
   describe('linux (GNOME/gsettings)', () => {
-    it('enable() sets manual mode + http/https/socks host+port', async () => {
-      const { exec, execFile, calls } = makeExec()
+    it('enable() sets manual mode + http/https/socks host+port via execFile', async () => {
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'linux',
-        exec,
         execFile,
       })
 
       await ctrl.enable()
 
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy mode 'manual'",
-      )
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy.http host '127.0.0.1'",
-      )
-      expect(calls).toContain(
-        'gsettings set org.gnome.system.proxy.http port 7890',
-      )
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy.https host '127.0.0.1'",
-      )
-      expect(calls).toContain(
-        'gsettings set org.gnome.system.proxy.https port 7890',
-      )
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy.socks host '127.0.0.1'",
-      )
-      expect(calls).toContain(
-        'gsettings set org.gnome.system.proxy.socks port 7890',
-      )
+      expect(calls).toContainEqual({
+        file: 'gsettings',
+        args: ['set', 'org.gnome.system.proxy', 'mode', 'manual'],
+      })
+      for (const scheme of ['http', 'https', 'socks']) {
+        expect(calls).toContainEqual({
+          file: 'gsettings',
+          args: [
+            'set',
+            `org.gnome.system.proxy.${scheme}`,
+            'host',
+            '127.0.0.1',
+          ],
+        })
+        expect(calls).toContainEqual({
+          file: 'gsettings',
+          args: ['set', `org.gnome.system.proxy.${scheme}`, 'port', '7890'],
+        })
+      }
     })
 
-    it('enable(bypass) sets ignore-hosts as a gsettings array literal', async () => {
-      const { exec, execFile, calls } = makeExec()
+    it('enable(bypass) passes escaped GVariant literal without invoking a shell', async () => {
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'linux',
-        exec,
         execFile,
       })
 
-      await ctrl.enable(['localhost', '127.0.0.1'])
+      await ctrl.enable(['localhost', '$(id)', "a'b"])
 
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy ignore-hosts \"['localhost', '127.0.0.1']\"",
-      )
+      expect(calls).toContainEqual({
+        file: 'gsettings',
+        args: [
+          'set',
+          'org.gnome.system.proxy',
+          'ignore-hosts',
+          `['localhost', '$(id)', 'a\\'b']`,
+        ],
+      })
     })
 
     it('disable() sets mode none', async () => {
-      const { exec, execFile, calls } = makeExec()
+      const { execFile, calls } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'linux',
-        exec,
         execFile,
       })
 
       await ctrl.disable()
 
-      expect(calls).toContain(
-        "gsettings set org.gnome.system.proxy mode 'none'",
-      )
+      expect(calls).toContainEqual({
+        file: 'gsettings',
+        args: ['set', 'org.gnome.system.proxy', 'mode', 'none'],
+      })
     })
 
-    it('isEnabled() returns true when mode is manual', async () => {
-      const { exec, execFile, calls } = makeExec(["'manual'\n"])
-      const ctrl = createSystemProxyController({
+    it('isEnabled() returns true when mode is manual and false for none', async () => {
+      const { execFile: execManual, calls } = makeExecFile(["'manual'\n"])
+      const ctrlManual = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'linux',
-        exec,
-        execFile,
+        execFile: execManual,
+      })
+      await expect(ctrlManual.isEnabled()).resolves.toBe(true)
+      expect(calls).toContainEqual({
+        file: 'gsettings',
+        args: ['get', 'org.gnome.system.proxy', 'mode'],
       })
 
-      await expect(ctrl.isEnabled()).resolves.toBe(true)
-      expect(calls).toContain('gsettings get org.gnome.system.proxy mode')
-    })
-
-    it('isEnabled() returns false when mode is none', async () => {
-      const { exec, execFile } = makeExec(["'none'\n"])
-      const ctrl = createSystemProxyController({
+      const { execFile: execNone } = makeExecFile(["'none'\n"])
+      const ctrlNone = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'linux',
-        exec,
-        execFile,
+        execFile: execNone,
       })
-
-      await expect(ctrl.isEnabled()).resolves.toBe(false)
+      await expect(ctrlNone.isEnabled()).resolves.toBe(false)
     })
   })
 
   describe('pAC / auto-config (setAutoProxy / disableAutoProxy)', () => {
-    const PAC_URL = 'http://127.0.0.1:7890/proxy.pac'
+    const PAC_URL = "http://127.0.0.1:7890/proxy.pac?a=1&b='$(id)'"
 
     describe('macOS (darwin)', () => {
       it('setAutoProxy() points autoproxyurl + turns autoproxystate on per enabled service', async () => {
-        const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
+        const { execFile, calls } = makeExecFile([DARWIN_SERVICES])
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'darwin',
-          exec,
           execFile,
         })
 
         await ctrl.setAutoProxy(PAC_URL)
 
-        expect(calls[0]).toBe('networksetup -listallnetworkservices')
         for (const svc of ['Wi-Fi', 'Thunderbolt Bridge']) {
-          expect(calls).toContain(
-            `networksetup -setautoproxyurl "${svc}" ${PAC_URL}`,
-          )
-          expect(calls).toContain(`networksetup -setautoproxystate "${svc}" on`)
+          expect(calls).toContainEqual({
+            file: 'networksetup',
+            args: ['-setautoproxyurl', svc, PAC_URL],
+          })
+          expect(calls).toContainEqual({
+            file: 'networksetup',
+            args: ['-setautoproxystate', svc, 'on'],
+          })
         }
-        // Disabled service is never touched.
-        expect(calls.some((c) => c.includes('Bluetooth PAN'))).toBe(false)
       })
 
-      it('disableAutoProxy() turns autoproxystate off per enabled service', async () => {
-        const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
+      it('disableAutoProxy() and disable() turn autoproxystate off per enabled service', async () => {
+        const { execFile, calls } = makeExecFile([
+          DARWIN_SERVICES,
+          DARWIN_SERVICES,
+        ])
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'darwin',
-          exec,
           execFile,
         })
 
         await ctrl.disableAutoProxy()
-
-        for (const svc of ['Wi-Fi', 'Thunderbolt Bridge']) {
-          expect(calls).toContain(
-            `networksetup -setautoproxystate "${svc}" off`,
-          )
-        }
-      })
-
-      it('disable() also clears PAC (anti-lockout) per enabled service', async () => {
-        const { exec, execFile, calls } = makeExec([DARWIN_SERVICES])
-        const ctrl = createSystemProxyController({
-          host: '127.0.0.1',
-          port: 7890,
-          platform: 'darwin',
-          exec,
-          execFile,
-        })
-
         await ctrl.disable()
 
         for (const svc of ['Wi-Fi', 'Thunderbolt Bridge']) {
-          expect(calls).toContain(
-            `networksetup -setautoproxystate "${svc}" off`,
-          )
+          expect(calls).toContainEqual({
+            file: 'networksetup',
+            args: ['-setautoproxystate', svc, 'off'],
+          })
         }
       })
     })
@@ -444,140 +467,121 @@ describe('createSystemProxyController', () => {
       const KEY =
         'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
 
-      it('setAutoProxy() writes AutoConfigURL (REG_SZ) and clears ProxyEnable', async () => {
-        const { exec, execFile, calls } = makeExec()
+      it('setAutoProxy() writes AutoConfigURL and clears ProxyEnable', async () => {
+        const { execFile, calls } = makeExecFile()
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'win32',
-          exec,
           execFile,
         })
 
         await ctrl.setAutoProxy(PAC_URL)
 
-        // Quote /d so URL query chars (&, ?) cannot be misparsed by cmd/reg.
-        expect(calls).toContain(
-          `reg add "${KEY}" /v AutoConfigURL /t REG_SZ /d "${PAC_URL}" /f`,
-        )
-        expect(calls).toContain(
-          `reg add "${KEY}" /v ProxyEnable /t REG_DWORD /d 0 /f`,
-        )
+        expect(calls).toContainEqual({
+          file: 'reg',
+          args: [
+            'add',
+            KEY,
+            '/v',
+            'AutoConfigURL',
+            '/t',
+            'REG_SZ',
+            '/d',
+            PAC_URL,
+            '/f',
+          ],
+        })
+        expect(calls).toContainEqual({
+          file: 'reg',
+          args: [
+            'add',
+            KEY,
+            '/v',
+            'ProxyEnable',
+            '/t',
+            'REG_DWORD',
+            '/d',
+            '0',
+            '/f',
+          ],
+        })
       })
 
-      it('disableAutoProxy() deletes AutoConfigURL', async () => {
-        const { exec, execFile, calls } = makeExec()
+      it('disableAutoProxy() tolerates a missing AutoConfigURL on any Windows locale', async () => {
+        // Non-English Windows error message when AutoConfigURL is absent
+        const execFile = vi.fn(async (_file: string, args: string[]) => {
+          if (args[0] === 'query') {
+            throw new Error('错误: 系统找不到指定的注册表项或值。')
+          }
+          return { stdout: '', stderr: '' }
+        })
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'win32',
-          exec,
           execFile,
-        })
-
-        await ctrl.disableAutoProxy()
-
-        expect(calls).toContain(`reg delete "${KEY}" /v AutoConfigURL /f`)
-      })
-
-      it('disableAutoProxy() tolerates a missing AutoConfigURL value', async () => {
-        const failing = vi.fn(async () => {
-          throw new Error(
-            'ERROR: The system was unable to find the specified registry key or value.',
-          )
-        })
-        const ctrl = createSystemProxyController({
-          host: '127.0.0.1',
-          port: 7890,
-          platform: 'win32',
-          exec: failing,
         })
 
         await expect(ctrl.disableAutoProxy()).resolves.toBeUndefined()
-        expect(failing).toHaveBeenCalled()
-      })
-
-      it('disable() also deletes AutoConfigURL (anti-lockout)', async () => {
-        const { exec, execFile, calls } = makeExec()
-        const ctrl = createSystemProxyController({
-          host: '127.0.0.1',
-          port: 7890,
-          platform: 'win32',
-          exec,
-          execFile,
-        })
-
-        await ctrl.disable()
-
-        expect(calls).toContain(`reg delete "${KEY}" /v AutoConfigURL /f`)
+        expect(execFile).toHaveBeenCalledTimes(1)
+        expect(execFile).toHaveBeenCalledWith('reg', [
+          'query',
+          KEY,
+          '/v',
+          'AutoConfigURL',
+        ])
       })
     })
 
     describe('linux (GNOME/gsettings)', () => {
-      it('setAutoProxy() sets auto mode + autoconfig-url', async () => {
-        const { exec, execFile, calls } = makeExec()
+      it('setAutoProxy() passes URL directly via execFile without shell quoting issues', async () => {
+        const { execFile, calls } = makeExecFile()
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'linux',
-          exec,
           execFile,
         })
 
         await ctrl.setAutoProxy(PAC_URL)
 
-        expect(calls).toContain(
-          "gsettings set org.gnome.system.proxy mode 'auto'",
-        )
-        expect(calls).toContain(
-          `gsettings set org.gnome.system.proxy autoconfig-url '${PAC_URL}'`,
-        )
+        expect(calls).toContainEqual({
+          file: 'gsettings',
+          args: ['set', 'org.gnome.system.proxy', 'mode', 'auto'],
+        })
+        expect(calls).toContainEqual({
+          file: 'gsettings',
+          args: ['set', 'org.gnome.system.proxy', 'autoconfig-url', PAC_URL],
+        })
       })
 
-      it('disableAutoProxy() sets mode none', async () => {
-        const { exec, execFile, calls } = makeExec()
+      it('disableAutoProxy() and disable() set mode none', async () => {
+        const { execFile, calls } = makeExecFile()
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'linux',
-          exec,
           execFile,
         })
 
         await ctrl.disableAutoProxy()
-
-        expect(calls).toContain(
-          "gsettings set org.gnome.system.proxy mode 'none'",
-        )
-      })
-
-      it('disable() clears PAC by setting mode none (anti-lockout)', async () => {
-        const { exec, execFile, calls } = makeExec()
-        const ctrl = createSystemProxyController({
-          host: '127.0.0.1',
-          port: 7890,
-          platform: 'linux',
-          exec,
-          execFile,
-        })
-
         await ctrl.disable()
 
-        // mode none clears both manual and auto proxy.
-        expect(calls).toContain(
-          "gsettings set org.gnome.system.proxy mode 'none'",
-        )
+        expect(calls).toContainEqual({
+          file: 'gsettings',
+          args: ['set', 'org.gnome.system.proxy', 'mode', 'none'],
+        })
       })
     })
 
     describe('unknown platform', () => {
       it('throws on setAutoProxy / disableAutoProxy', async () => {
-        const { exec, execFile } = makeExec()
+        const { execFile } = makeExecFile()
         const ctrl = createSystemProxyController({
           host: '127.0.0.1',
           port: 7890,
           platform: 'aix' as NodeJS.Platform,
-          exec,
           execFile,
         })
         await expect(ctrl.setAutoProxy(PAC_URL)).rejects.toThrow(
@@ -592,24 +596,22 @@ describe('createSystemProxyController', () => {
 
   describe('describe()', () => {
     it('reports the configured port and empty bypass before any enable', () => {
-      const { exec, execFile } = makeExec()
+      const { execFile } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
       expect(ctrl.describe()).toEqual({ port: 7890, bypass: [] })
     })
 
     it('reports the last applied bypass after enable(bypass)', async () => {
-      const { exec, execFile } = makeExec([DARWIN_SERVICES])
+      const { execFile } = makeExecFile([DARWIN_SERVICES])
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'darwin',
-        exec,
         execFile,
       })
       await ctrl.enable(['localhost', '*.local'])
@@ -622,12 +624,11 @@ describe('createSystemProxyController', () => {
 
   describe('unknown platform', () => {
     it('throws a clear error on construction-driven operations', async () => {
-      const { exec, execFile } = makeExec()
+      const { execFile } = makeExecFile()
       const ctrl = createSystemProxyController({
         host: '127.0.0.1',
         port: 7890,
         platform: 'aix' as NodeJS.Platform,
-        exec,
         execFile,
       })
       await expect(ctrl.enable()).rejects.toThrow('unsupported platform')

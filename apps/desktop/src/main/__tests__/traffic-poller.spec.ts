@@ -151,4 +151,43 @@ describe('createTrafficPoller', () => {
     )
     expect(onSample).not.toHaveBeenCalled()
   })
+
+  it('does not leak duplicate loops when stop()->start() runs during retry delay', async () => {
+    let releaseDelay!: () => void
+    let delayCalls = 0
+    let fetchCalls = 0
+    const fetchImpl = vi.fn(async () => {
+      fetchCalls++
+      return { ok: false, body: null }
+    }) as unknown as typeof fetch
+
+    const poller = createTrafficPoller({
+      endpoint,
+      fetchImpl,
+      onSample: vi.fn(),
+      delay: () => {
+        delayCalls++
+        if (delayCalls === 1) {
+          return new Promise<void>((r) => {
+            releaseDelay = r
+          })
+        }
+        return new Promise<void>(() => {})
+      },
+    })
+
+    poller.start()
+    await vi.waitFor(() => expect(delayCalls).toBe(1))
+    expect(fetchCalls).toBe(1)
+
+    poller.stop()
+    poller.start()
+    await vi.waitFor(() => expect(fetchCalls).toBe(2))
+
+    // Unblock the stale delay from loop #1 — it must exit without fetching again.
+    releaseDelay()
+    await new Promise((r) => setImmediate(r))
+    expect(fetchCalls).toBe(2)
+    poller.stop()
+  })
 })

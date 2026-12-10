@@ -1,14 +1,5 @@
 import type { ClashEndpoint } from './clash-config'
 
-/**
- * Live traffic (up/down bytes-per-second) reader for the tray speed display.
- * The Clash API exposes `GET /traffic` as a chunked HTTP stream emitting one
- * JSON line per second (`{"up":n,"down":n}`), so no WebSocket client is needed
- * in the main process. The poller reconnects with a fixed delay while started
- * (a stopped kernel simply keeps it retrying quietly) and every failure is
- * silent — the tray degrades to no speed line, never to an error.
- */
-
 export interface TrafficSample {
   up: number
   down: number
@@ -21,7 +12,7 @@ export interface TrafficPollerOptions {
   fetchImpl?: typeof fetch
   /** Delay before reconnecting after the stream ends/fails (default 5s). */
   retryDelayMs?: number
-  /** Injectable delay for tests; defaults to setTimeout. */
+  /** Injectable delay for tests; defaults to an abort-aware setTimeout. */
   delay?: (ms: number) => Promise<void>
 }
 
@@ -31,9 +22,6 @@ export interface TrafficPoller {
 }
 
 const DEFAULT_RETRY_DELAY_MS = 5000
-
-const defaultDelay = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Parse one `/traffic` stream line; null on anything malformed (never throws). */
 export function parseTrafficLine(line: string): TrafficSample | null {
@@ -48,11 +36,6 @@ export function parseTrafficLine(line: string): TrafficSample | null {
   }
 }
 
-/**
- * Human-readable rate: `0B`, `999B`, `12.3K`, `1.2M`, `3.4G` (per-second units
- * implied by the tray context). Short on purpose — macOS menu-bar space is
- * precious and the value updates every second.
- */
 export function formatRate(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec < 0) return '0B'
   if (bytesPerSec < 1000) return `${Math.round(bytesPerSec)}B`
@@ -68,25 +51,36 @@ export function formatRate(bytesPerSec: number): string {
   return `${text}${unit}`
 }
 
-/** The tray title / tooltip speed line: `↑ 12.3K ↓ 1.2M`. */
 export function formatTraySpeed(sample: TrafficSample): string {
   return `↑ ${formatRate(sample.up)} ↓ ${formatRate(sample.down)}`
 }
 
-/**
- * Stream `GET /traffic` and emit one sample per JSON line. start() is
- * idempotent; stop() aborts the in-flight request and halts reconnecting.
- * The whole loop is best-effort: connection errors, non-ok responses and
- * malformed lines are all swallowed (retry after `retryDelayMs`).
- */
 export function createTrafficPoller(opts: TrafficPollerOptions): TrafficPoller {
   const fetchImpl = opts.fetchImpl ?? fetch
   const retryDelayMs = opts.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
-  const delay = opts.delay ?? defaultDelay
   let running = false
+  let generation = 0
   let controller: AbortController | null = null
+  let cancelDelay: (() => void) | null = null
 
-  async function readStream(signal: AbortSignal): Promise<void> {
+  function waitRetry(ms: number): Promise<void> {
+    if (opts.delay) return opts.delay(ms)
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        if (cancelDelay === done) cancelDelay = null
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      timer.unref?.()
+      cancelDelay = done
+    })
+  }
+
+  async function readStream(
+    signal: AbortSignal,
+    loopGen: number,
+  ): Promise<void> {
     const { url, secret } = opts.endpoint
     const res = await fetchImpl(`${url}/traffic`, {
       headers: secret ? { Authorization: `Bearer ${secret}` } : {},
@@ -101,35 +95,33 @@ export function createTrafficPoller(opts: TrafficPollerOptions): TrafficPoller {
         const { done, value } = await reader.read()
         if (done) return
         buffer += decoder.decode(value, { stream: true })
-        // The stream emits newline-separated JSON objects; the tail fragment
-        // stays buffered until its newline arrives.
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
         for (const line of lines) {
           const sample = parseTrafficLine(line.trim())
-          if (sample && running) opts.onSample(sample)
+          if (sample && running && loopGen === generation) {
+            opts.onSample(sample)
+          }
         }
       }
     } finally {
-      // Release the lock so an abort can't leave a stuck reader behind.
       reader.releaseLock()
     }
   }
 
-  async function loop(): Promise<void> {
-    // `for (;;)` not `while (running)`: `running` is flipped by stop() outside
-    // this function, which the unmodified-loop-condition lint can't see.
+  async function loop(loopGen: number): Promise<void> {
     for (;;) {
-      if (!running) return
-      controller = new AbortController()
+      if (!running || loopGen !== generation) return
+      const currentController = new AbortController()
+      controller = currentController
       try {
-        await readStream(controller.signal)
+        await readStream(currentController.signal, loopGen)
       } catch {
-        /* best-effort: network error / abort — fall through to the retry */
+        /* best-effort: network error / abort — fall through to retry */
       }
-      controller = null
-      if (!running) return
-      await delay(retryDelayMs)
+      if (controller === currentController) controller = null
+      if (!running || loopGen !== generation) return
+      await waitRetry(retryDelayMs)
     }
   }
 
@@ -137,12 +129,16 @@ export function createTrafficPoller(opts: TrafficPollerOptions): TrafficPoller {
     start: () => {
       if (running) return
       running = true
-      void loop()
+      generation++
+      void loop(generation)
     },
     stop: () => {
       running = false
+      generation++
       controller?.abort()
       controller = null
+      cancelDelay?.()
+      cancelDelay = null
     },
   }
 }
