@@ -9,8 +9,8 @@ connectivity problem, so current state and the result of every action must be
 immediately clear.
 
 The bundled interface supports English, Simplified Chinese, Russian, Japanese,
-Korean, French, and Persian. New workflows must remain usable across all seven
-locales, including longer translations and right-to-left text.
+Korean, French, Persian, and Arabic. New workflows must remain usable across all
+eight locales, including longer translations and right-to-left text.
 
 ## Core Jobs
 

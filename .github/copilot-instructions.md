@@ -85,10 +85,10 @@ use project components and normal Vue/Tailwind patterns.
 
 ### Internationalization
 
-All user-facing UI text must use `useI18n()`. Keep the seven JSON locale files
+All user-facing UI text must use `useI18n()`. Keep the eight JSON locale files
 in `packages/ui/i18n/locales/` aligned:
 
-`en.json`, `fa.json`, `fr.json`, `ja.json`, `ko.json`, `ru.json`, `zh.json`.
+`ar.json`, `en.json`, `fa.json`, `fr.json`, `ja.json`, `ko.json`, `ru.json`, `zh.json`.
 
 Add the same key to every locale and preserve valid JSON. Do not create legacy
 TypeScript locale modules.

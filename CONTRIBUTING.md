@@ -87,7 +87,7 @@ in the pull request. Do not imply that unrun checks passed.
 
 - Update the README and package documentation when behavior, configuration,
   architecture, or deployment changes.
-- Keep the seven locale files in `packages/ui/i18n/locales` aligned when adding
+- Keep the eight locale files in `packages/ui/i18n/locales` aligned when adding
   or changing user-facing text.
 - Update screenshots when the visible UI materially changes.
 - Never put tokens, subscription URLs, profile contents, private keys, or other

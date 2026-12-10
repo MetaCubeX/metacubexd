@@ -49,7 +49,7 @@ docker compose up -d
 - 📝 Live log streaming
 - 🎨 32 selectable themes with user color overrides
 - 📱 Fully responsive design for mobile devices
-- 🌐 Seven languages: English, 简体中文, Русский, 日本語, 한국어, Français, فارسی
+- 🌐 Eight languages: English, 简体中文, Русский, 日本語, 한국어, Français, فارسی, العربية
 - 🖥️ Cross-platform desktop app with bundled kernel
 - 🐳 All-in-one Docker server with built-in agent
 

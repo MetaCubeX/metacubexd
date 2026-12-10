@@ -35,7 +35,7 @@ const { onKeydown } = useMenuKeyboard({
 })
 
 function selectLocale(code: string) {
-  setLocale(code as 'en' | 'zh' | 'ru')
+  setLocale(code as typeof locale.value)
   isOpen.value = false
 }
 

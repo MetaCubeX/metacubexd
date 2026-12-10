@@ -2,8 +2,13 @@
 import { Toaster } from 'vue-sonner'
 import 'vue-sonner/style.css'
 
+const { locale } = useI18n()
+
 useHead({
   titleTemplate: (title) => (title ? `${title} - MetaCubeXD` : 'MetaCubeXD'),
+  htmlAttrs: {
+    lang: locale,
+  },
 })
 
 const configStore = useConfigStore()
