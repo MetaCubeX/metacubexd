@@ -65,12 +65,38 @@ function withProfileWrite<T>(
   return result
 }
 
-/** Known HTTP failure returned by a remote subscription provider. */
+/** Known HTTP failure returned by a Remote Profile provider. */
 export class SubscriptionFetchError extends Error {
   constructor(readonly upstreamStatus: number) {
     super(`subscription provider returned HTTP ${upstreamStatus}`)
     this.name = 'SubscriptionFetchError'
   }
+}
+
+export class ProfileNotFoundError extends Error {
+  constructor(readonly profileId: string) {
+    super(`profile not found: ${profileId}`)
+    this.name = 'ProfileNotFoundError'
+  }
+}
+
+export class ProfileInvalidOperationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProfileInvalidOperationError'
+  }
+}
+
+export function findManagedOverlay(
+  list: ProfileMeta[],
+  baseId: string,
+): ProfileMeta | undefined {
+  return list.find(
+    (meta) =>
+      meta.type === 'merge' &&
+      meta.managedBy === 'visual-editor' &&
+      meta.baseProfileId === baseId,
+  )
 }
 
 export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
@@ -127,7 +153,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
 
   async function findMeta(id: string): Promise<ProfileMeta> {
     const meta = (await readIndex()).find((m) => m.id === id)
-    if (!meta) throw new Error(`profile not found: ${id}`)
+    if (!meta) throw new ProfileNotFoundError(id)
     return meta
   }
 
@@ -190,12 +216,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
   // editor overrides: the base plus the patch in its managed overlay.
   async function editableRemote(id: string) {
     const list = await readIndex()
-    const overlay = list.find(
-      (meta) =>
-        meta.type === 'merge' &&
-        meta.managedBy === 'visual-editor' &&
-        meta.baseProfileId === id,
-    )
+    const overlay = findManagedOverlay(list, id)
     const baseYaml = await readFile(profilePath(id), 'utf8')
     const stored = overlay
       ? parseVisualPatch(await readFile(profilePath(overlay.id), 'utf8'))
@@ -242,6 +263,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
         id,
         name: i.name,
         type: i.type ?? 'local',
+        ...(i.enabled !== undefined ? { enabled: i.enabled } : {}),
         ...(i.baseProfileId ? { baseProfileId: i.baseProfileId } : {}),
         ...(i.managedBy ? { managedBy: i.managedBy } : {}),
         ...(i.editorStatus ? { editorStatus: i.editorStatus } : {}),
@@ -260,7 +282,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     async update(id, p) {
       const list = await readIndex()
       const meta = list.find((m) => m.id === id)
-      if (!meta) throw new Error(`profile not found: ${id}`)
+      if (!meta) throw new ProfileNotFoundError(id)
       if (p.content != null) await atomicWrite(profilePath(id), p.content)
       if (p.name != null) meta.name = p.name
       if (p.enabled != null) meta.enabled = p.enabled
@@ -285,7 +307,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     async delete(id) {
       const list = await readIndex()
       const removed = list.find((meta) => meta.id === id)
-      if (!removed) throw new Error(`profile not found: ${id}`)
+      if (!removed) throw new ProfileNotFoundError(id)
       const removedIds = new Set([
         id,
         ...list
@@ -352,7 +374,9 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     async refresh(id) {
       const meta = await findMeta(id)
       if (meta.type !== 'remote' || !meta.url) {
-        throw new Error(`refresh: profile ${id} is not a remote subscription`)
+        throw new ProfileInvalidOperationError(
+          `refresh: profile ${id} is not a remote profile`,
+        )
       }
       const previousContent = await readFile(profilePath(id), 'utf8')
       const userAgent = meta.userAgent ?? 'clash.meta'
@@ -366,7 +390,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       return withProfileWrite(dir, async () => {
         const list = await readIndex()
         const current = list.find((item) => item.id === id)
-        if (!current) throw new Error(`profile not found: ${id}`)
+        if (!current) throw new ProfileNotFoundError(id)
         if (
           current.type !== 'remote' ||
           current.url !== meta.url ||
@@ -418,8 +442,8 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     async compose(id, overrides) {
       const base = await findMeta(id)
       if (base.type === 'merge' || base.type === 'script') {
-        throw new Error(
-          `setActive: profile ${id} is a ${base.type} overlay and cannot be the active base`,
+        throw new ProfileInvalidOperationError(
+          `compose: profile ${id} is a ${base.type} overlay and cannot be the active base`,
         )
       }
       const baseContent =
@@ -523,7 +547,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       }
       const parsed = parse(await readFile(profilePath(id), 'utf8')) as unknown
       if (!isPlainObject(parsed)) return null
-      const value = parsed[key]
+      const value = Object.hasOwn(parsed, key) ? parsed[key] : undefined
       return value === undefined ? null : value
     },
 
@@ -567,9 +591,14 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       // Empty / non-mapping content seeds a fresh top-level mapping.
       const doc: Record<string, unknown> = isPlainObject(parsed) ? parsed : {}
       if (value == null) {
-        delete doc[key]
+        if (Object.hasOwn(doc, key)) delete doc[key]
       } else {
-        doc[key] = value
+        Object.defineProperty(doc, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
       }
       await store.update(id, { content: stringify(doc) })
     },

@@ -1,7 +1,7 @@
 import type { ProfileStore } from './types'
 
-// Outcome of a single subscription refresh attempt; surfaced to onResult so
-// consumers (e.g. the desktop) can notify success/failure.
+// Outcome of a single Remote Profile refresh attempt; surfaced to onResult so
+// consumers (e.g. the Desktop App) can notify success/failure.
 export interface ProfileRefreshResult {
   id: string
   ok: boolean
@@ -22,9 +22,9 @@ export interface ProfileSchedulerDeps {
   onResult?: (result: ProfileRefreshResult) => void | Promise<void>
 }
 
-// Waits before retrying a profile whose refresh failed, by consecutive failure
-// count. Each wait is capped at the profile's own updateInterval, so a failing
-// subscription is never fetched more often than a working one would be.
+// Waits before retrying a Remote Profile whose refresh failed, by consecutive
+// failure count. Each wait is capped at the profile's own updateInterval, so a
+// failing profile is never fetched more often than a working one would be.
 export const REFRESH_FAILURE_BACKOFF_MS = [
   5 * 60_000,
   15 * 60_000,
@@ -36,9 +36,9 @@ export interface ProfileScheduler {
   stop: () => void
 }
 
-// Drives subscription auto-update: on every tick, refresh remote profiles whose
-// updateInterval (minutes) has elapsed since updatedAt. Timer + now() are
-// injectable so tests can drive ticks deterministically (mirrors supervisor.ts).
+// Drives Remote Profile auto-update: on every tick, refresh remote profiles
+// whose updateInterval (minutes) has elapsed since updatedAt. Timer + now()
+// are injectable so tests can drive ticks deterministically (mirrors supervisor.ts).
 export function createProfileScheduler(
   deps: ProfileSchedulerDeps,
 ): ProfileScheduler {
@@ -50,17 +50,27 @@ export function createProfileScheduler(
 
   let handle: ReturnType<typeof setTimeout> | undefined
   let running = false
+  let generation = 0
   // Per-profile retry state after failed refreshes. In memory only: a restart
   // retries once, then backs off again.
   const failures = new Map<string, { count: number; retryAt: number }>()
 
-  async function tick(): Promise<void> {
-    if (!running) return
-    const list = await profiles.list()
+  async function tick(tickGeneration: number): Promise<void> {
+    if (!running || tickGeneration !== generation) return
+    let list
+    try {
+      list = await profiles.list()
+    } catch {
+      // Transient store read failure must not crash the process via an
+      // unhandled rejection; the next tick will retry.
+      return
+    }
+    if (!running || tickGeneration !== generation) return
     for (const id of failures.keys()) {
       if (!list.some((meta) => meta.id === id)) failures.delete(id)
     }
     for (const meta of list) {
+      if (!running || tickGeneration !== generation) break
       if (meta.type !== 'remote') continue
       const interval = meta.updateInterval ?? 0
       if (interval <= 0) continue
@@ -91,7 +101,7 @@ export function createProfileScheduler(
           error: err instanceof Error ? err.message : String(err),
         }
       }
-      // A broken notification consumer must not abort remaining subscriptions
+      // A broken notification consumer must not abort remaining profiles
       // or report the same outcome a second time.
       try {
         await onResult?.(result)
@@ -101,10 +111,17 @@ export function createProfileScheduler(
     }
   }
 
-  function arm(): void {
-    if (!running) return
+  function arm(targetGeneration: number): void {
+    if (!running || targetGeneration !== generation) return
+    if (handle !== undefined) {
+      clearTimer(handle)
+      handle = undefined
+    }
     handle = setTimer(() => {
-      void tick().finally(() => arm())
+      handle = undefined
+      void tick(targetGeneration)
+        .catch(() => {})
+        .finally(() => arm(targetGeneration))
     }, tickMs)
   }
 
@@ -112,10 +129,12 @@ export function createProfileScheduler(
     start() {
       if (running) return
       running = true
-      arm()
+      generation++
+      arm(generation)
     },
     stop() {
       running = false
+      generation++
       if (handle !== undefined) {
         clearTimer(handle)
         handle = undefined

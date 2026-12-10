@@ -10,6 +10,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { StringDecoder } from 'node:string_decoder'
 import treeKillDefault from 'tree-kill'
 import { parse } from 'yaml'
 
@@ -40,10 +41,8 @@ function createMutex() {
   }
 }
 
-function sleep(ms: number, now: () => number): Promise<void> {
-  // now() is only used elsewhere; sleep stays real-time for ready-poll cadence.
-  void now
-  return new Promise((r) => setTimeout(r, ms))
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 // Once validation times out, give the killed child a short bounded window to
@@ -105,15 +104,46 @@ export function createSupervisor(
   function setState(patch: Partial<KernelState>): void {
     Object.assign(state, patch)
     const snapshot = { ...state }
-    for (const cb of stateCbs) cb(snapshot)
+    for (const cb of stateCbs) {
+      try {
+        cb(snapshot)
+      } catch {
+        // Isolate listener exceptions so one subscriber cannot corrupt kernel state.
+      }
+    }
   }
 
-  function emitLines(stream: 'stdout' | 'stderr', chunk: Buffer): void {
-    const text = chunk.toString('utf8')
-    for (const line of text.split('\n')) {
-      if (line.length === 0) continue
-      const l: KernelLogLine = { stream, line, ts: now() }
-      for (const cb of logCbs) cb(l)
+  function emitLogLine(stream: 'stdout' | 'stderr', line: string): void {
+    if (line.length === 0) return
+    const entry: KernelLogLine = { stream, line, ts: now() }
+    for (const cb of logCbs) {
+      try {
+        cb(entry)
+      } catch {
+        // Isolate subscriber failures so other log listeners still receive output.
+      }
+    }
+  }
+
+  function createLineEmitter(stream: 'stdout' | 'stderr') {
+    const decoder = new StringDecoder('utf8')
+    let remainder = ''
+    return {
+      push(chunk: Buffer) {
+        const text = remainder + decoder.write(chunk)
+        const lines = text.split('\n')
+        remainder = lines.pop() ?? ''
+        for (const raw of lines) {
+          emitLogLine(stream, raw.endsWith('\r') ? raw.slice(0, -1) : raw)
+        }
+      },
+      flush() {
+        const tail = remainder + decoder.end()
+        remainder = ''
+        for (const raw of tail.split('\n')) {
+          emitLogLine(stream, raw.endsWith('\r') ? raw.slice(0, -1) : raw)
+        }
+      },
     }
   }
 
@@ -123,7 +153,7 @@ export function createSupervisor(
   // 0.0.0.0 (or ::) isn't routable on every host — on some NAS/Docker network
   // stacks it fails, so every poll misses, the start timeout elapses, and the
   // supervisor SIGKILLs an otherwise-healthy kernel: "errored (pid N)" with a
-  // dashboard that can't reach the core (#2098). Rewrite a wildcard host to
+  // dashboard that can't reach the kernel (#2098). Rewrite a wildcard host to
   // 127.0.0.1 for the poll only; the injected bind address is untouched.
   function versionUrl(): string {
     const addr = state.externalController
@@ -139,15 +169,21 @@ export function createSupervisor(
     }
   }
 
-  async function pollReady(deadline: number): Promise<boolean> {
+  async function pollReady(
+    proc: ChildProcess,
+    deadline: number,
+  ): Promise<boolean> {
+    const isStoppedOrErrored = () =>
+      child !== proc || state.status === 'errored'
     while (now() < deadline) {
-      if (state.status === 'errored') return false
+      if (isStoppedOrErrored()) return false
       try {
         const res = await doFetch(versionUrl(), {
           headers: state.secret
             ? { Authorization: `Bearer ${state.secret}` }
             : undefined,
         })
+        if (isStoppedOrErrored()) return false
         if (res.ok) {
           const body = (await res.json().catch(() => ({}))) as {
             version?: string
@@ -164,18 +200,46 @@ export function createSupervisor(
       } catch {
         // not up yet
       }
-      await sleep(200, now)
+      await sleep(200)
     }
     return false
   }
 
-  function killProc(signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (!child?.pid) return
-    if (platform === 'win32') {
-      treeKill(child.pid, signal)
-    } else {
-      child.kill(signal)
+  function killProcOf(proc: ChildProcess, signal: 'SIGTERM' | 'SIGKILL'): void {
+    if (!proc.pid) return
+    if (platform === 'win32') treeKill(proc.pid, signal)
+    else proc.kill(signal)
+  }
+
+  function waitForExit(
+    proc: ChildProcess,
+    timeoutMs: number,
+    onKill?: () => void,
+  ): Promise<'exited' | 'timeout'> {
+    if (proc.exitCode !== null && proc.exitCode !== undefined) {
+      return Promise.resolve('exited')
     }
+    if (proc.signalCode !== null && proc.signalCode !== undefined) {
+      return Promise.resolve('exited')
+    }
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (outcome: 'exited' | 'timeout') => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        proc.off('exit', onExit)
+        proc.off('error', onError)
+        resolve(outcome)
+      }
+      const onExit = () => finish('exited')
+      const onError = () => finish('exited')
+      proc.once('exit', onExit)
+      proc.once('error', onError)
+      timer = setTimeout(finish, timeoutMs, 'timeout')
+      onKill?.()
+    })
   }
 
   // Before spawn, force mihomo to bind the Clash API where the supervisor polls.
@@ -250,7 +314,7 @@ export function createSupervisor(
     if (restartTimer !== undefined) clearTimer(restartTimer)
     restartTimer = setTimer(() => {
       restartTimer = undefined
-      void run(doStart)
+      void run(doStart).catch(() => {})
     }, restartBackoffMs)
   }
 
@@ -267,7 +331,15 @@ export function createSupervisor(
       lastExitCode: undefined,
     })
 
-    await injectClashConfig()
+    try {
+      await injectClashConfig()
+    } catch (err) {
+      setState({
+        status: 'errored',
+        lastError: err instanceof Error ? err.message : String(err),
+      })
+      throw err
+    }
 
     const proc = spawn(binaryPath, [
       '-d',
@@ -278,9 +350,15 @@ export function createSupervisor(
     child = proc
     setState({ pid: proc.pid ?? undefined, startedAt: now() })
 
-    proc.stdout?.on('data', (c: Buffer) => emitLines('stdout', c))
-    proc.stderr?.on('data', (c: Buffer) => emitLines('stderr', c))
+    const stdoutEmitter = createLineEmitter('stdout')
+    const stderrEmitter = createLineEmitter('stderr')
+    proc.stdout?.on('data', (c: Buffer) => stdoutEmitter.push(c))
+    proc.stderr?.on('data', (c: Buffer) => stderrEmitter.push(c))
     proc.on('exit', (code: number | null) => {
+      stdoutEmitter.flush()
+      stderrEmitter.flush()
+      // Ignore late exit events from a process we already replaced or timed out.
+      if (child !== proc) return
       child = undefined
       // This run is over; a stability reset armed for it must not fire later.
       cancelStabilityReset()
@@ -303,13 +381,35 @@ export function createSupervisor(
       }
     })
     proc.on('error', (err: Error) => {
-      setState({ status: 'errored', lastError: err.message })
+      if (child !== proc) return
+      // Spawn errors (e.g. ENOENT/EACCES) never emit 'exit'; clear `child`
+      // immediately so a subsequent stop()/restart() cannot deadlock waiting on
+      // an exit event that will never arrive.
+      child = undefined
+      cancelStabilityReset()
+      setState({
+        status: 'errored',
+        lastError: err.message,
+        pid: undefined,
+      })
     })
 
-    const ready = await pollReady(now() + startTimeoutMs)
-    if (!ready && state.status !== 'errored') {
-      setState({ status: 'errored', lastError: 'ready timeout' })
-      killProc('SIGKILL')
+    const ready = await pollReady(proc, now() + startTimeoutMs)
+    if (!ready && child === proc && state.status !== 'errored') {
+      // Detach `child` before killing so the killed process's late 'exit' event
+      // cannot overwrite 'errored' with 'stopped' or trigger a crash restart.
+      child = undefined
+      cancelStabilityReset()
+      setState({
+        status: 'errored',
+        lastError: 'ready timeout',
+        pid: undefined,
+      })
+      if (proc.pid) {
+        await waitForExit(proc, stopTimeoutMs, () =>
+          killProcOf(proc, 'SIGKILL'),
+        )
+      }
     }
     return { ...state }
   }
@@ -324,24 +424,20 @@ export function createSupervisor(
       restartTimer = undefined
     }
     cancelStabilityReset()
-    if (!child || state.status === 'stopped') {
-      setState({ status: 'stopped' })
+    if (!child || !child.pid || state.status === 'stopped') {
+      child = undefined
+      setState({ status: 'stopped', pid: undefined })
       return { ...state }
     }
     setState({ status: 'stopping' })
     const proc = child
-    const exited = new Promise<void>((resolve) =>
-      proc.once('exit', () => resolve()),
+    const outcome = await waitForExit(proc, stopTimeoutMs, () =>
+      killProcOf(proc, 'SIGTERM'),
     )
-    killProc('SIGTERM')
-    const timer = sleep(stopTimeoutMs, now).then(() => 'timeout' as const)
-    const winner = await Promise.race([
-      exited.then(() => 'exited' as const),
-      timer,
-    ])
-    if (winner === 'timeout') killProc('SIGKILL')
-    await exited
-    child = undefined
+    if (outcome === 'timeout') {
+      await waitForExit(proc, stopTimeoutMs, () => killProcOf(proc, 'SIGKILL'))
+    }
+    if (child === proc) child = undefined
     setState({ status: 'stopped', pid: undefined })
     return { ...state }
   }
@@ -465,12 +561,6 @@ export function createSupervisor(
         }
       }
     },
-  }
-
-  function killProcOf(proc: ChildProcess, signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (!proc.pid) return
-    if (platform === 'win32') treeKill(proc.pid, signal)
-    else proc.kill(signal)
   }
 
   return supervisor

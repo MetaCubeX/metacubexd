@@ -220,4 +220,22 @@ describe('listMihomoVersions', () => {
       listMihomoVersions({ fetch: fakeFetch as unknown as typeof fetch }),
     ).rejects.toThrow('403')
   })
+
+  it('rejects unsafe version tags in fetchKernel', async () => {
+    const fakeFetch = vi.fn()
+    for (const bad of [
+      '../evil',
+      'v1.0-../../evil#x',
+      'latest',
+      'v1.19.0/bad',
+    ]) {
+      await expect(
+        fetchKernel('linux', 'x64', '/tmp/unused', {
+          version: bad,
+          fetch: fakeFetch as unknown as typeof fetch,
+        }),
+      ).rejects.toThrow('invalid kernel version tag')
+    }
+    expect(fakeFetch).not.toHaveBeenCalled()
+  })
 })

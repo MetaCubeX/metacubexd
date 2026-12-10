@@ -96,6 +96,20 @@ export interface SystemProxyController {
   setDefaultBypass?: (bypass: string[]) => void
 }
 
+export type ControlFeature =
+  | 'profiles'
+  | 'logs-sse'
+  | 'kernel-control'
+  | 'geo-assets'
+  | 'webdav-backup'
+  | 'scheduled-webdav-backup'
+  | 'runtime-config'
+  | 'config-sections'
+  | 'visual-config-editor'
+  | 'system-proxy'
+  | 'kernel-version'
+  | 'tun'
+
 export type ProfileType = 'local' | 'remote' | 'merge' | 'script'
 
 export interface ProfileMeta {
@@ -127,6 +141,7 @@ export interface ProfileStore {
     name: string
     content?: string
     type?: 'local' | 'merge' | 'script'
+    enabled?: boolean
     baseProfileId?: string
     managedBy?: 'visual-editor'
     editorStatus?: 'clean' | 'conflicted'

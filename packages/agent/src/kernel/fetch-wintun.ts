@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ARCH_MAP } from './assets'
 import { unzipEntry as defaultUnzipEntry } from './unzip-entry'
 
 /**
@@ -9,12 +10,6 @@ import { unzipEntry as defaultUnzipEntry } from './unzip-entry'
  * zip. Override with the WINTUN_VERSION env for a bump.
  */
 export const WINTUN_VERSION = process.env.WINTUN_VERSION ?? '0.14.1'
-
-const ARCH_MAP: Record<string, 'amd64' | 'arm64'> = {
-  x64: 'amd64',
-  amd64: 'amd64',
-  arm64: 'arm64',
-}
 
 export interface WintunAsset {
   /** Canonical wintun.net builds zip URL. */

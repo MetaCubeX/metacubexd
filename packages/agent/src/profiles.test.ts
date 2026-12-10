@@ -832,7 +832,7 @@ describe('createProfileStore — refresh', () => {
       idGen: () => 'id1',
     })
     await store.create({ name: 'home', content: 'a: 1\n' })
-    await expect(store.refresh('id1')).rejects.toThrow('remote subscription')
+    await expect(store.refresh('id1')).rejects.toThrow('remote profile')
   })
 
   it('refresh throws on non-200', async () => {

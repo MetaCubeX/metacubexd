@@ -893,4 +893,62 @@ describe('createSupervisor — crash auto-restart watchdog', () => {
     expect(sup.getState().status).toBe('errored')
     await sup.dispose()
   })
+
+  it('does not deadlock stop/restart after a spawn error (no exit event)', async () => {
+    const opts = baseOpts()
+    const procs: FakeProc[] = []
+    const spawn = vi.fn(() => {
+      const p = new FakeProc()
+      if (procs.length === 0) {
+        p.pid = undefined as unknown as number
+        queueMicrotask(() => p.emit('error', new Error('spawn ENOENT')))
+      } else {
+        p.pid = 7000 + procs.length
+      }
+      procs.push(p)
+      return p
+    })
+    const sup = createSupervisor(
+      { ...opts, autoRestart: false },
+      { spawn: spawn as never, fetch: ready200() },
+    )
+    const first = await sup.start()
+    expect(first.status).toBe('errored')
+    expect(first.lastError).toContain('ENOENT')
+
+    const stopped = await sup.stop()
+    expect(stopped.status).toBe('stopped')
+
+    const restarted = await sup.restart()
+    expect(restarted.status).toBe('running')
+    expect(restarted.pid).toBe(7001)
+    await sup.dispose()
+  })
+
+  it('does not let a late exit from a timed-out process overwrite errored status', async () => {
+    const opts = { ...baseOpts(), startTimeoutMs: 25, stopTimeoutMs: 20 }
+    const proc = new FakeProc()
+    // Simulate a process whose exit fires slightly after SIGKILL grace
+    proc.kill = (sig?: string) => {
+      proc.killSignals.push(sig ?? 'SIGKILL')
+      proc.killed = true
+      return true
+    }
+    const sup = createSupervisor(
+      { ...opts, autoRestart: false },
+      {
+        spawn: (() => proc) as never,
+        fetch: (async () =>
+          new Response('not ready', {
+            status: 500,
+          })) as unknown as typeof fetch,
+      },
+    )
+    const st = await sup.start()
+    expect(st.status).toBe('errored')
+    expect(st.lastError).toBe('ready timeout')
+    proc.emitExit(null, 'SIGKILL')
+    expect(sup.getState().status).toBe('errored')
+    await sup.dispose()
+  })
 })

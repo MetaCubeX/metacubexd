@@ -2,7 +2,7 @@ import type {
   ConfigPatchConflict,
   ConfigPatchV1,
 } from '@metacubexd/config-editor'
-import { applyPatch } from '@metacubexd/config-editor'
+import { applyPatch, assertConfigPatch } from '@metacubexd/config-editor'
 import { parse, stringify } from 'yaml'
 
 export const VISUAL_PATCH_KEY = 'x-metacubexd-visual-patch'
@@ -26,8 +26,13 @@ export function parseVisualPatch(content: string): ConfigPatchV1 | undefined {
   const parsed = parse(content) as unknown
   if (!isPlainObject(parsed)) return undefined
   const patch = parsed[VISUAL_PATCH_KEY]
-  if (!isPlainObject(patch) || patch.version !== 1) return undefined
-  return patch as unknown as ConfigPatchV1
+  if (patch === undefined) return undefined
+  try {
+    assertConfigPatch(patch)
+  } catch {
+    return undefined
+  }
+  return patch
 }
 
 // Directive keys consumed by an overlay to prepend/append into a base array
@@ -120,15 +125,14 @@ export function mergeConfigs(base: string, overlays: string[]): string {
     )
     mergeOne(acc, ordinary)
     if (visualPatch !== undefined) {
-      if (!isPlainObject(visualPatch) || visualPatch.version !== 1) {
+      try {
+        assertConfigPatch(visualPatch)
+      } catch {
         throw new Error(
           `mergeConfigs: overlay #${i} has an invalid visual patch`,
         )
       }
-      const result = applyPatch(
-        stringify(acc),
-        visualPatch as unknown as ConfigPatchV1,
-      )
+      const result = applyPatch(stringify(acc), visualPatch)
       if (result.conflicts.length) {
         throw new ConfigPatchConflictError(result.conflicts)
       }

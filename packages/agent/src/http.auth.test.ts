@@ -21,8 +21,10 @@ async function mount(token: string) {
       off: vi.fn(),
     },
   }
-  const server = createServer(toNodeListener(createControlRouter(deps as never)))
-  await new Promise<void>((r) => server.listen(0, r))
+  const server = createServer(
+    toNodeListener(createControlRouter(deps as never)),
+  )
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const { port } = server.address() as AddressInfo
   return {
     base: `http://127.0.0.1:${port}/api/control/kernel/status`,
@@ -37,14 +39,23 @@ describe('control API token comparison', () => {
     timingSafeEqualSpy.mockClear()
   })
 
-  it('compares the Bearer token in constant time', async () => {
+  it('compares the Bearer token case-insensitively in constant time', async () => {
     srv = await mount('tok')
-    const bad = await fetch(srv.base, { headers: { Authorization: 'Bearer nope' } })
+    const bad = await fetch(srv.base, {
+      headers: { Authorization: 'Bearer nope' },
+    })
     expect(bad.status).toBe(401)
     expect(timingSafeEqualSpy).toHaveBeenCalled()
 
-    const good = await fetch(srv.base, { headers: { Authorization: 'Bearer tok' } })
+    const good = await fetch(srv.base, {
+      headers: { Authorization: 'Bearer tok' },
+    })
     expect(good.status).toBe(200)
+
+    const lower = await fetch(srv.base, {
+      headers: { Authorization: 'bearer   tok' },
+    })
+    expect(lower.status).toBe(200)
   })
 
   it('compares the ?token= query value in constant time', async () => {

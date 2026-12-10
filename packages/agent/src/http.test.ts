@@ -112,7 +112,7 @@ function makeDeps(token?: string) {
 async function mount(deps: ReturnType<typeof makeDeps>) {
   const app = createControlRouter(deps as never)
   const server = createServer(toNodeListener(app))
-  await new Promise<void>((r) => server.listen(0, r))
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const { port } = server.address() as AddressInfo
   return {
     base: `http://127.0.0.1:${port}`,
@@ -520,8 +520,12 @@ describe('createControlRouter — profiles + SSE', () => {
     const validatedPath = (
       deps.supervisor.validate.mock.calls as unknown as [string][][]
     )[0]![0] as unknown as string
-    expect(validatedPath).toBe(join(deps.homeDir, '.validate-p1.yaml'))
+    expect(validatedPath.startsWith(join(deps.homeDir, '.validate-p1-'))).toBe(
+      true,
+    )
+    expect(validatedPath.endsWith('/candidate.yaml')).toBe(true)
     expect(validatedPath).not.toBe('p1')
+    expect(readdirSync(deps.homeDir)).toEqual([])
   })
 
   it('exposes visual profile editor open/preview/apply/reset routes', async () => {
@@ -1542,5 +1546,90 @@ describe('createControlRouter — config sections', () => {
     expect(await res.json()).toEqual({ error: 'no active profile' })
     expect(deps.profiles.setSection).not.toHaveBeenCalled()
     expect(deps.supervisor.restart).not.toHaveBeenCalled()
+  })
+
+  it('pOST /api/control/profiles strips internal visual-editor fields from HTTP body', async () => {
+    const deps = makeDeps()
+    srv = await mount(deps)
+    const res = await fetch(`${srv.base}/api/control/profiles`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'spoofed',
+        type: 'merge',
+        content: 'mode: rule\n',
+        managedBy: 'visual-editor',
+        baseProfileId: 'p1',
+        editorStatus: 'conflicted',
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(deps.profiles.create).toHaveBeenCalledWith({
+      name: 'spoofed',
+      type: 'merge',
+      content: 'mode: rule\n',
+    })
+  })
+
+  it('pUT /api/control/profiles/:id strips editorStatus from HTTP body', async () => {
+    const deps = makeDeps()
+    srv = await mount(deps)
+    const res = await fetch(`${srv.base}/api/control/profiles/p1`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'renamed', editorStatus: 'conflicted' }),
+    })
+    expect(res.status).toBe(200)
+    expect(deps.profiles.update).toHaveBeenCalledWith('p1', { name: 'renamed' })
+  })
+
+  it('pOST /api/control/restore preserves enabled:false and skips orphaned visual overlays', async () => {
+    const deps = makeDeps()
+    const bundle = {
+      version: 1,
+      profiles: [
+        {
+          meta: {
+            id: 'm1',
+            name: 'disabled-merge',
+            type: 'merge',
+            enabled: false,
+          },
+          content: 'dns: {}\n',
+        },
+        {
+          meta: {
+            id: 'ov1',
+            name: 'orphan',
+            type: 'merge',
+            baseProfileId: 'missing-base',
+            managedBy: 'visual-editor',
+          },
+          content: 'x-metacubexd-visual-patch: {}\n',
+        },
+      ],
+    }
+    const createWebdavClient = vi.fn(() => ({
+      put: vi.fn(async () => {}),
+      get: vi.fn(async () => JSON.stringify(bundle)),
+      mkcol: vi.fn(async () => {}),
+    }))
+    srv = await mount({ ...deps, createWebdavClient } as never)
+    const res = await fetch(`${srv.base}/api/control/restore`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        webdav: { url: 'https://dav.test', username: 'u', password: 'p' },
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, restored: 1 })
+    expect(deps.profiles.create).toHaveBeenCalledTimes(1)
+    expect(deps.profiles.create).toHaveBeenCalledWith({
+      name: 'disabled-merge',
+      content: 'dns: {}\n',
+      type: 'merge',
+      enabled: false,
+    })
   })
 })

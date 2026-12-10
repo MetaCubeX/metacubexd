@@ -24,7 +24,11 @@ export async function fetchKernel(
 ): Promise<{ binPath: string }> {
   const doFetch = deps.fetch ?? fetch
   const unzipEntry = deps.unzipEntry ?? defaultUnzipEntry
-  const asset = mihomoAsset(os, arch, deps.version ?? MIHOMO_VERSION)
+  const version = deps.version ?? MIHOMO_VERSION
+  if (!isVersionTag(version)) {
+    throw new Error(`fetchKernel: invalid kernel version tag: ${version}`)
+  }
+  const asset = mihomoAsset(os, arch, version)
 
   const res = await doFetch(asset.url)
   if (!res.ok) {
@@ -63,7 +67,7 @@ function isAsciiDigits(value: string): boolean {
   return true
 }
 
-function isVersionTag(tag: string): boolean {
+export function isVersionTag(tag: string): boolean {
   if (!tag.startsWith('v')) return false
   const prereleaseIndex = tag.indexOf('-')
   const core = tag.slice(
@@ -71,7 +75,12 @@ function isVersionTag(tag: string): boolean {
     prereleaseIndex === -1 ? undefined : prereleaseIndex,
   )
   const parts = core.split('.')
-  return parts.length >= 2 && parts.every(isAsciiDigits)
+  if (parts.length < 2 || !parts.every(isAsciiDigits)) return false
+  if (prereleaseIndex === -1) return true
+  const suffix = tag.slice(prereleaseIndex + 1)
+  return (
+    suffix.length > 0 && /^[a-z0-9.-]+$/i.test(suffix) && !suffix.includes('..')
+  )
 }
 
 interface GithubRelease {

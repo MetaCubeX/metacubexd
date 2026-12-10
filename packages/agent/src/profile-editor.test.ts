@@ -1,4 +1,4 @@
-import type { MihomoSupervisor } from './types'
+import type { KernelState, MihomoSupervisor } from './types'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +15,9 @@ function state() {
   }
 }
 
-function supervisor(restart = vi.fn(async () => state())): MihomoSupervisor {
+function supervisor(
+  restart: () => Promise<KernelState> = vi.fn(async () => state()),
+): MihomoSupervisor {
   return {
     getState: state,
     start: vi.fn(async () => state()),
@@ -240,5 +242,40 @@ describe('profile config editor', () => {
     expect((await profiles.list()).find((meta) => meta.id === 'id1')).toEqual(
       expect.objectContaining({ editorStatus: 'clean' }),
     )
+  })
+
+  it('rolls back when supervisor.restart resolves with status:errored', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mcxd-editor-errored-rollback-'))
+    const activeConfigPath = join(home, 'active.yaml')
+    const profiles = createProfileStore({
+      dir: join(home, 'profiles'),
+      activeConfigPath,
+      idGen: () => 'local',
+    })
+    await profiles.create({ name: 'local', content: 'mode: rule\n' })
+    await profiles.setActive('local')
+    const sup = supervisor(
+      vi.fn(async () => ({
+        status: 'errored' as const,
+        externalController: '127.0.0.1:9090',
+        secret: 'sek',
+        lastError: 'ready timeout',
+      })),
+    )
+    const editor = createProfileConfigEditor({
+      profiles,
+      supervisor: sup,
+      homeDir: home,
+    })
+    const opened = await editor.open('local')
+
+    await expect(
+      editor.apply(
+        'local',
+        diffDocument(opened.editableYaml, 'mode: global\n'),
+      ),
+    ).rejects.toThrow('ready timeout')
+    expect(await profiles.read('local')).toBe('mode: rule\n')
+    expect(readFileSync(activeConfigPath, 'utf8')).toBe('mode: rule\n')
   })
 })

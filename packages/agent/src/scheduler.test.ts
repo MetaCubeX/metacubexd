@@ -271,7 +271,8 @@ describe('createProfileScheduler', () => {
       await s.tickAt(s.start + REFRESH_FAILURE_BACKOFF_MS[0])
       expect(s.refresh).toHaveBeenCalledTimes(2)
       s.succeed()
-      const ok = s.start + REFRESH_FAILURE_BACKOFF_MS[0] + REFRESH_FAILURE_BACKOFF_MS[1]
+      const ok =
+        s.start + REFRESH_FAILURE_BACKOFF_MS[0] + REFRESH_FAILURE_BACKOFF_MS[1]
       await s.tickAt(ok)
       expect(s.refresh).toHaveBeenCalledTimes(3)
       // updatedAt stays 0 in this double, so the profile is due again: with
@@ -383,6 +384,77 @@ describe('createProfileScheduler', () => {
     await timers.tick()
     await new Promise((r) => setImmediate(r))
     expect(refresh).toHaveBeenCalledWith('a')
+    sched.stop()
+  })
+
+  it('swallows profiles.list errors without unhandled rejection and keeps ticking', async () => {
+    let attempts = 0
+    const refresh = vi.fn(async () => meta({ id: 'a' }))
+    const store = {
+      list: vi.fn(async () => {
+        attempts++
+        if (attempts === 1) throw new Error('disk busy')
+        return [
+          meta({ id: 'a', type: 'remote', updateInterval: 60, updatedAt: 0 }),
+        ]
+      }),
+      refresh,
+    } as unknown as ProfileStore
+    const timers = fakeTimers()
+    const sched = createProfileScheduler({
+      profiles: store,
+      now: () => 10_000_000,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+    })
+    sched.start()
+    await timers.tick()
+    await new Promise((r) => setImmediate(r))
+    expect(refresh).not.toHaveBeenCalled()
+    await timers.tick()
+    await new Promise((r) => setImmediate(r))
+    expect(refresh).toHaveBeenCalledWith('a')
+    sched.stop()
+  })
+
+  it('does not arm a duplicate timer when stop()->start() races an in-flight tick', async () => {
+    let resolveRefresh!: () => void
+    const list = [
+      meta({ id: 'a', type: 'remote', updateInterval: 60, updatedAt: 0 }),
+      meta({ id: 'b', type: 'remote', updateInterval: 60, updatedAt: 0 }),
+    ]
+    const { store, refresh } = fakeProfiles(list, async (id) => {
+      if (id === 'a') {
+        await new Promise<void>((r) => {
+          resolveRefresh = r
+        })
+      }
+      return list.find((m) => m.id === id)!
+    })
+    const timers = fakeTimers()
+    const sched = createProfileScheduler({
+      profiles: store,
+      now: () => 10_000_000,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+    })
+    sched.start()
+    expect(timers.setTimer).toHaveBeenCalledTimes(1)
+    // Trigger tick #1; pauses inside refresh('a')
+    void timers.tick()
+    await new Promise((r) => setImmediate(r))
+    expect(refresh).toHaveBeenCalledWith('a')
+
+    // Stop and restart while tick #1 is still in flight
+    sched.stop()
+    sched.start()
+    expect(timers.setTimer).toHaveBeenCalledTimes(2)
+
+    // Finish tick #1: it must NOT refresh 'b' and must NOT re-arm a duplicate timer
+    resolveRefresh()
+    await new Promise((r) => setImmediate(r))
+    expect(refresh).not.toHaveBeenCalledWith('b')
+    expect(timers.setTimer).toHaveBeenCalledTimes(2)
     sched.stop()
   })
 })

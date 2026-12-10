@@ -7,7 +7,7 @@ const OS_MAP: Record<string, 'linux' | 'darwin' | 'windows'> = {
   windows: 'windows',
 }
 
-const ARCH_MAP: Record<string, 'amd64' | 'arm64'> = {
+export const ARCH_MAP: Record<string, 'amd64' | 'arm64'> = {
   x64: 'amd64',
   amd64: 'amd64',
   arm64: 'arm64',

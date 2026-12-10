@@ -14,14 +14,18 @@ import {
   diffDocument,
   openDocument,
 } from '@metacubexd/config-editor'
-import { rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import {
   ConfigPatchConflictError,
   parseVisualPatch,
   visualOverlayName,
   visualPatchContent,
 } from './merge'
+import {
+  findManagedOverlay,
+  ProfileInvalidOperationError,
+  ProfileNotFoundError,
+} from './profiles'
+import { validateCandidateYaml } from './validate-candidate'
 
 export interface ProfileEditorSnapshot {
   profile: ProfileMeta
@@ -76,19 +80,7 @@ export class ProfileEditorValidationError extends Error {
   }
 }
 
-const SCHEMA_VERSION = 'meta-json-schema@1.19.28'
-
-function managedOverlay(
-  list: ProfileMeta[],
-  baseId: string,
-): ProfileMeta | undefined {
-  return list.find(
-    (meta) =>
-      meta.type === 'merge' &&
-      meta.baseProfileId === baseId &&
-      meta.managedBy === 'visual-editor',
-  )
-}
+const SCHEMA_VERSION = 'meta-json-schema@1.19.33'
 
 export function createProfileConfigEditor(
   options: ProfileConfigEditorOptions,
@@ -97,9 +89,11 @@ export function createProfileConfigEditor(
 
   async function findProfile(id: string): Promise<ProfileMeta> {
     const meta = (await profiles.list()).find((item) => item.id === id)
-    if (!meta) throw new Error(`profile not found: ${id}`)
+    if (!meta) throw new ProfileNotFoundError(id)
     if (meta.type === 'merge' || meta.type === 'script') {
-      throw new Error('visual editor only supports base profiles')
+      throw new ProfileInvalidOperationError(
+        'visual editor only supports base profiles',
+      )
     }
     return meta
   }
@@ -107,15 +101,18 @@ export function createProfileConfigEditor(
   async function editableState(id: string) {
     const list = await profiles.list()
     const profile = list.find((item) => item.id === id)
-    if (!profile) throw new Error(`profile not found: ${id}`)
+    if (!profile) throw new ProfileNotFoundError(id)
     if (profile.type === 'merge' || profile.type === 'script') {
-      throw new Error('visual editor only supports base profiles')
+      throw new ProfileInvalidOperationError(
+        'visual editor only supports base profiles',
+      )
     }
     const baseYaml = await profiles.read(id)
     const baseDocument = openDocument(baseYaml)
-    const overlay = managedOverlay(list, id)
-    const storedPatch = overlay
-      ? parseVisualPatch(await profiles.read(overlay.id))
+    const overlay = findManagedOverlay(list, id)
+    const overlayContent = overlay ? await profiles.read(overlay.id) : undefined
+    const storedPatch = overlayContent
+      ? parseVisualPatch(overlayContent)
       : undefined
     const patched = storedPatch
       ? applyPatch(baseDocument, storedPatch)
@@ -123,8 +120,10 @@ export function createProfileConfigEditor(
     return {
       list,
       profile,
+      baseYaml,
       baseDocument,
       overlay,
+      overlayContent,
       editableDocument: patched.document,
       conflicts: patched.conflicts,
     }
@@ -133,11 +132,11 @@ export function createProfileConfigEditor(
   async function composeForDraft(
     id: string,
     profile: ProfileMeta,
+    baseYaml: string,
     editableYaml: string,
   ) {
+    const cumulative = diffDocument(baseYaml, editableYaml)
     if (profile.type === 'remote') {
-      const baseYaml = await profiles.read(id)
-      const cumulative = diffDocument(baseYaml, editableYaml)
       const managedContent = visualPatchContent(cumulative)
       const composed = await profiles.compose(id, {
         managedOverlayContent: managedContent,
@@ -147,9 +146,37 @@ export function createProfileConfigEditor(
     const composed = await profiles.compose(id, {
       profileContent: editableYaml,
     })
+    return { ...composed, cumulative }
+  }
+
+  async function buildPreviewFromState(
+    id: string,
+    state: Awaited<ReturnType<typeof editableState>>,
+    patch: ConfigPatchV1,
+  ): Promise<ProfileEditorPreview> {
+    const applied = applyPatch(state.editableDocument, patch)
+    // Opening reports stored-patch conflicts. Submitting a new draft is the
+    // explicit resolution step: the new cumulative patch is generated from
+    // the refreshed base plus this partial document, so old conflicting ops
+    // are either recreated by the user or intentionally dropped.
+    const conflicts = applied.conflicts
+    const composed = await composeForDraft(
+      id,
+      state.profile,
+      state.baseYaml,
+      applied.document.yaml,
+    )
     return {
-      ...composed,
-      cumulative: diffDocument(await profiles.read(id), editableYaml),
+      profile: state.profile,
+      active: (await profiles.getActiveId()) === id,
+      revision: applied.document.revision,
+      editableYaml: applied.document.yaml,
+      composedYaml: composed.content,
+      schemaVersion: SCHEMA_VERSION,
+      composition: composed.composition,
+      diagnostics: applied.document.diagnostics,
+      conflicts,
+      patch: composed.cumulative,
     }
   }
 
@@ -161,6 +188,7 @@ export function createProfileConfigEditor(
       const composed = await composeForDraft(
         id,
         state.profile,
+        state.baseYaml,
         state.editableDocument.yaml,
       )
       composedYaml = composed.content
@@ -186,29 +214,7 @@ export function createProfileConfigEditor(
     patch: ConfigPatchV1,
   ): Promise<ProfileEditorPreview> {
     const state = await editableState(id)
-    const applied = applyPatch(state.editableDocument, patch)
-    // Opening reports stored-patch conflicts. Submitting a new draft is the
-    // explicit resolution step: the new cumulative patch is generated from
-    // the refreshed base plus this partial document, so old conflicting ops
-    // are either recreated by the user or intentionally dropped.
-    const conflicts = applied.conflicts
-    const composed = await composeForDraft(
-      id,
-      state.profile,
-      applied.document.yaml,
-    )
-    return {
-      profile: state.profile,
-      active: (await profiles.getActiveId()) === id,
-      revision: applied.document.revision,
-      editableYaml: applied.document.yaml,
-      composedYaml: composed.content,
-      schemaVersion: SCHEMA_VERSION,
-      composition: composed.composition,
-      diagnostics: applied.document.diagnostics,
-      conflicts,
-      patch: composed.cumulative,
-    }
+    return buildPreviewFromState(id, state, patch)
   }
 
   async function apply(
@@ -216,7 +222,7 @@ export function createProfileConfigEditor(
     patch: ConfigPatchV1,
   ): Promise<ProfileEditorApplyResult> {
     const before = await editableState(id)
-    const result = await preview(id, patch)
+    const result = await buildPreviewFromState(id, before, patch)
     if (result.conflicts.length) {
       throw new ProfileEditorConflictError(result.conflicts)
     }
@@ -225,25 +231,26 @@ export function createProfileConfigEditor(
     )
     if (errors.length) throw new ProfileEditorValidationError(errors)
 
-    const candidate = join(
+    const validation = await validateCandidateYaml(
       homeDir,
-      `.editor-${id}-${Date.now().toString(36)}.yaml`,
+      supervisor,
+      result.composedYaml,
+      `.editor-${id}-`,
     )
-    await writeFile(candidate, result.composedYaml)
-    try {
-      const validation = await supervisor.validate(candidate)
-      if (!validation.valid) {
-        throw new ProfileEditorValidationError([], validation.message)
-      }
-    } finally {
-      await rm(candidate, { force: true })
+    if (!validation.valid) {
+      throw new ProfileEditorValidationError([], validation.message)
+    }
+
+    // Detect concurrent base-profile edits or background refreshes that landed
+    // while `mihomo -t` was validating so we never clobber newer data.
+    const latestBaseYaml = await profiles.read(id)
+    if (latestBaseYaml !== before.baseYaml) {
+      throw new ProfileEditorConflictError([])
     }
 
     const previousActiveId = await profiles.getActiveId()
-    const originalProfileContent = await profiles.read(id)
-    const originalOverlayContent = before.overlay
-      ? await profiles.read(before.overlay.id)
-      : undefined
+    const originalProfileContent = before.baseYaml
+    const originalOverlayContent = before.overlayContent
     let createdOverlayId: string | undefined
     try {
       if (before.profile.type === 'remote') {
@@ -271,6 +278,15 @@ export function createProfileConfigEditor(
 
       await profiles.setActive(id)
       const kernel = await supervisor.restart()
+      // Real MihomoSupervisor.restart() resolves with status:'errored' when the
+      // kernel fails to start rather than rejecting — treat that as a failed
+      // activation so we roll back to the previous working config.
+      if (kernel.status === 'errored') {
+        throw new Error(
+          kernel.lastError ||
+            'kernel failed to restart after applying profile changes',
+        )
+      }
       const profile = await findProfile(id)
       return {
         profile,
@@ -314,10 +330,10 @@ export function createProfileConfigEditor(
     id: string,
   ): Promise<KernelState | undefined> {
     const list = await profiles.list()
-    const overlay = managedOverlay(list, id)
+    const overlay = findManagedOverlay(list, id)
     if (!overlay) return undefined
     const base = list.find((meta) => meta.id === id)
-    if (!base) throw new Error(`profile not found: ${id}`)
+    if (!base) throw new ProfileNotFoundError(id)
     const active = (await profiles.getActiveId()) === id
     const overlayContent = await profiles.read(overlay.id)
     const emptyPatch: ConfigPatchV1 = {
@@ -328,25 +344,28 @@ export function createProfileConfigEditor(
     const candidate = await profiles.compose(id, {
       managedOverlayContent: visualPatchContent(emptyPatch),
     })
-    const candidatePath = join(
+    const validation = await validateCandidateYaml(
       homeDir,
-      `.editor-reset-${id}-${Date.now().toString(36)}.yaml`,
+      supervisor,
+      candidate.content,
+      `.editor-reset-${id}-`,
     )
-    await writeFile(candidatePath, candidate.content)
-    try {
-      const validation = await supervisor.validate(candidatePath)
-      if (!validation.valid) {
-        throw new ProfileEditorValidationError([], validation.message)
-      }
-    } finally {
-      await rm(candidatePath, { force: true })
+    if (!validation.valid) {
+      throw new ProfileEditorValidationError([], validation.message)
     }
 
     await profiles.delete(overlay.id)
     try {
       if (!active) return undefined
       await profiles.setActive(id)
-      return await supervisor.restart()
+      const kernel = await supervisor.restart()
+      if (kernel.status === 'errored') {
+        throw new Error(
+          kernel.lastError ||
+            'kernel failed to restart after resetting managed overlay',
+        )
+      }
+      return kernel
     } catch (error) {
       await profiles
         .create({
