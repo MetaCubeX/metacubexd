@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.279.0](https://github.com/MetaCubeX/metacubexd/compare/v1.278.1...v1.279.0) (2026-12-10)
+
+
+### Features
+
+* **agent,ui:** add scheduled WebDAV backups ([#2296](https://github.com/MetaCubeX/metacubexd/issues/2296)) ([2fc89b4](https://github.com/MetaCubeX/metacubexd/commit/2fc89b4121184ab34318bd01794316d6dc4a347a))
+* **ui:** add Arabic (ar) locale ([#2297](https://github.com/MetaCubeX/metacubexd/issues/2297)) ([eea9466](https://github.com/MetaCubeX/metacubexd/commit/eea946691b1e6d0b09a8ef71495b9c0e757dd91c))
+* **ui:** bring the group actions to the master-detail view ([#2291](https://github.com/MetaCubeX/metacubexd/issues/2291)) ([883922d](https://github.com/MetaCubeX/metacubexd/commit/883922d4d5fe43f09e64cc4d040be5ec04c2fbff))
+* **ui:** edit DNS through the managed Profile editor ([#2300](https://github.com/MetaCubeX/metacubexd/issues/2300)) ([4095b70](https://github.com/MetaCubeX/metacubexd/commit/4095b706da43ac030752964f9bfeafce549f6e9d))
+* **ui:** label and align panel/kernel version badges ([#2292](https://github.com/MetaCubeX/metacubexd/issues/2292)) ([80a05c2](https://github.com/MetaCubeX/metacubexd/commit/80a05c204b55f2baf40fa09cc00eb9fd334494ca))
+
+
+### Bug Fixes
+
+* **agent:** compare the control API token in constant time ([#2301](https://github.com/MetaCubeX/metacubexd/issues/2301)) ([b007114](https://github.com/MetaCubeX/metacubexd/commit/b0071143004867b94164efc4ff54b84bb756a003))
+* **ui:** retrieve latency for selector/fallback/urltest/loadbalance groups ([#2294](https://github.com/MetaCubeX/metacubexd/issues/2294)) ([0656190](https://github.com/MetaCubeX/metacubexd/commit/0656190181ce46634da79e431fee72ec8de874ff))
+* **ui:** show unknown, not clean, when an IP answer has no VPN flag ([#2298](https://github.com/MetaCubeX/metacubexd/issues/2298)) ([e3f9c12](https://github.com/MetaCubeX/metacubexd/commit/e3f9c127d6bfc628d1b2a7fdd42c55879fa9a174))
+
 ## [1.278.1](https://github.com/MetaCubeX/metacubexd/compare/v1.278.0...v1.278.1) (2026-11-30)
 
 
