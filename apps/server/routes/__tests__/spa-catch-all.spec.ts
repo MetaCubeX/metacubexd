@@ -25,7 +25,7 @@ beforeAll(async () => {
   const app = createApp()
   app.use(handler)
   server = createServer(toNodeListener(app))
-  await new Promise<void>((r) => server.listen(0, () => r()))
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const addr = server.address()
   base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
 })

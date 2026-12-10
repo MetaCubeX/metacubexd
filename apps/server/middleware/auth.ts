@@ -1,3 +1,4 @@
+import { isControlTokenValid } from '@metacubexd/agent'
 import { createError, defineEventHandler, getQuery, getRequestHeader } from 'h3'
 import { serverEnv } from '../lib/supervisor'
 
@@ -37,38 +38,19 @@ export function isAuthorized(input: AuthInput): AuthResult {
       message: 'CONTROL_TOKEN is not configured',
     }
 
-  const bearer = parseBearer(authHeader)
-  const presented = bearer ?? queryToken
-  if (presented && presented === configuredToken) return { ok: true }
+  if (isControlTokenValid(authHeader, queryToken, configuredToken)) {
+    return { ok: true }
+  }
 
   return { ok: false, status: 401, message: 'Unauthorized' }
 }
 
-function parseBearer(header: string | undefined): string | undefined {
-  if (!header) return undefined
-  const value = header.trim()
-  let separator = 0
-  while (separator < value.length && !isWhitespace(value[separator]!)) {
-    separator++
-  }
-  if (value.slice(0, separator).toLowerCase() !== 'bearer') return undefined
-
-  let tokenStart = separator
-  while (tokenStart < value.length && isWhitespace(value[tokenStart]!)) {
-    tokenStart++
-  }
-  return tokenStart < value.length ? value.slice(tokenStart) : undefined
-}
-
-function isWhitespace(char: string): boolean {
-  return char.trim() === ''
-}
-
 export default defineEventHandler((event) => {
+  const rawQueryToken = getQuery(event).token
   const result = isAuthorized({
     path: event.path.split('?')[0] ?? event.path,
     authHeader: getRequestHeader(event, 'authorization'),
-    queryToken: (getQuery(event).token as string | undefined) ?? undefined,
+    queryToken: typeof rawQueryToken === 'string' ? rawQueryToken : undefined,
     configuredToken: serverEnv().controlToken,
   })
   if (!result.ok) {

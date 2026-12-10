@@ -1,15 +1,28 @@
+import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createError, defineEventHandler, serveStatic, setHeader } from 'h3'
 
-const uiDist =
-  process.env.UI_DIST ||
-  fileURLToPath(new URL('../../packages/ui/.output/public', import.meta.url))
+function resolveDefaultUiDist(): string {
+  const candidates = [
+    // Dev / source layout: apps/server/routes/[...].ts -> packages/ui/.output/public
+    fileURLToPath(
+      new URL('../../../packages/ui/.output/public', import.meta.url),
+    ),
+    // Built Nitro output: apps/server/.output/server/chunks/routes/[...].mjs
+    fileURLToPath(
+      new URL('../../../../../packages/ui/.output/public', import.meta.url),
+    ),
+    resolve(process.cwd(), '../../packages/ui/.output/public'),
+  ]
+  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!
+}
+
+const uiDist = process.env.UI_DIST || resolveDefaultUiDist()
 
 // Extension → MIME map for the dashboard's static asset types. h3's serveStatic
-// does not sniff content-type, so we supply it. ponytail: small map; add an
-// entry only if the UI ships a new asset extension.
+// does not sniff content-type, so we supply it.
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -33,7 +46,7 @@ const MIME: Record<string, string> = {
 }
 
 export default defineEventHandler(async (event) => {
-  // Never swallow control API requests — those are handled by routes/control.
+  // Never swallow control API requests — those are handled by routes/api/control.
   if (event.path.startsWith('/api/control')) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found' })
   }
@@ -41,13 +54,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 405, statusMessage: 'Method Not Allowed' })
   }
 
-  // Serve the real static file when one exists at the requested path. Nitro's
-  // build-time `publicAssets` is EMPTY in the Docker image (the UI is built in
-  // a separate stage and injected at runtime via UI_DIST), so without this the
-  // physical assets — config.js, hashed _nuxt/*.js, manifest.webmanifest — are
-  // never matched and every request falls through to the SPA shell below,
-  // which returns text/html and breaks module/script/manifest loading (#2063).
-  // serveStatic also handles path-traversal rejection, etag/304 and HEAD.
   const served = await serveStatic(event, {
     fallthrough: true,
     getContents: (id) => readFile(join(uiDist, id)),

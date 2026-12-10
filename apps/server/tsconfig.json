@@ -10,8 +10,9 @@
     "nitro.config.ts",
     "lib/**/*.ts",
     "middleware/**/*.ts",
+    "plugins/**/*.ts",
     "routes/**/*.ts",
     ".nitro/types/**/*.ts"
   ],
-  "exclude": ["node_modules", ".output", ".nitro"]
+  "exclude": ["node_modules", ".output"]
 }
