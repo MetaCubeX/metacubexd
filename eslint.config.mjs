@@ -1,4 +1,22 @@
-// Root eslint config for the workspace. Delegates to the UI package config.
-// When lint-staged runs from the workspace root, it picks this up; the UI
-// package's own config is also used when running eslint from packages/ui/.
-export { default } from './packages/ui/eslint.config.mjs'
+import uiConfig from './packages/ui/eslint.config.mjs'
+
+// Root eslint config for the workspace. Extends the UI package config with
+// monorepo-level build/output ignores so `eslint .` and lint-staged cover
+// every package without scanning generated artifacts.
+export default uiConfig.append({
+  ignores: [
+    '**/dist/**',
+    '**/out/**',
+    '**/renderer/**',
+    '**/.nuxt/**',
+    '**/.output/**',
+    '**/.nitro/**',
+    '**/coverage/**',
+    '**/public/**',
+    '**/e2e/**',
+    '**/scripts/**',
+    '**/resources/**',
+    'Casks/**',
+    'docs/**',
+  ],
+})

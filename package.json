@@ -15,7 +15,8 @@
     "build:desktop": "pnpm --filter @metacubexd/desktop... build",
     "build": "pnpm build:ui && pnpm build:server",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint",
+    "lint": "eslint --fix .",
+    "lint:check": "eslint .",
     "prepare:husky": "husky",
     "prepare": "husky"
   },
