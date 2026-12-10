@@ -96,10 +96,10 @@ export interface IPAPIResponse {
   }
 }
 
-// VPNDetection (api.vpndetection.io) response, keyless
+// VPNDetection (api.vpndetection.io) response; is_vpn comes with a free key
 export interface VPNDetectionResponse {
   ip: string
-  is_vpn: boolean
+  is_vpn?: boolean
   is_tor: boolean
   is_relay: boolean
   location?: {

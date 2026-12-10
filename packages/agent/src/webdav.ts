@@ -10,6 +10,7 @@ export interface WebdavClientOptions {
 export interface WebdavClient {
   put: (path: string, body: string) => Promise<void>
   get: (path: string) => Promise<string>
+  remove: (path: string) => Promise<void>
   mkcol: (dir: string) => Promise<void> // tolerates "already exists" (405/301)
 }
 
@@ -44,6 +45,7 @@ export function createWebdavClient(opts: WebdavClientOptions): WebdavClient {
   ): Promise<Response> {
     return doFetch(joinUrl(opts.url, path), {
       method,
+      signal: AbortSignal.timeout(60_000),
       headers: { authorization },
       ...(body != null ? { body } : {}),
     })
@@ -56,6 +58,13 @@ export function createWebdavClient(opts: WebdavClientOptions): WebdavClient {
         throw new Error(
           `webdav PUT failed ${res.status} ${res.statusText} for ${path}`,
         )
+      }
+    },
+
+    async remove(path) {
+      const res = await request('DELETE', path)
+      if (!res.ok && res.status !== 404) {
+        throw new Error(`webdav DELETE failed: ${res.status}`)
       }
     },
 

@@ -1,136 +1,282 @@
-// packages/ui/composables/__tests__/useDnsSettings.spec.ts
-import type { Config } from '~/types'
+import { applyPatch, openDocument } from '@metacubexd/config-editor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
 import { useDnsSettings } from '../useDnsSettings'
 
-// Hoisted so the vue-sonner mock factory (runs before the module body) can
-// reference it.
-const { toast } = vi.hoisted(() => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+const api = {
+  listProfiles: vi.fn(),
+  getProfileEditor: vi.fn(),
+  applyProfileEditor: vi.fn(),
+  previewProfileEditor: vi.fn(),
+  getRuntimeConfig: vi.fn(),
+}
+vi.mock('../useControlApi', () => ({ useControlApi: () => api }))
+let featurePresent = true
+vi.mock('../useControlInfo', () => ({
+  useControlInfo: () => ({ hasFeature: () => featurePresent }),
 }))
-vi.mock('vue-sonner', () => ({ toast }))
-// useI18n() is provided as a global stub via test/setup.ts (returns the key).
-
-function makeConfig(overrides: Partial<Config> = {}): Config {
+const original = `mixed-port: 7890
+proxies: []
+proxy-groups: []
+rules: []
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver:
+    - https://cloudflare-dns.com/dns-query
+  nameserver-policy:
+    '+.internal.example': 192.0.2.53
+  fallback-filter:
+    geoip: true
+    ipcidr: [127.0.0.1/32]
+  fake-ip-filter: ['*.lan']
+  custom-future-field: {keep: true}
+`
+let currentYaml = original
+function snapshot(yaml = currentYaml) {
   return {
-    dns: {
-      enable: true,
-      'enhanced-mode': 'fake-ip',
-      nameserver: ['223.5.5.5', '119.29.29.29'],
-      fallback: ['8.8.8.8', '1.1.1.1'],
-      'fake-ip-range': '198.18.0.1/16',
-      'use-hosts': true,
-    },
-    ...overrides,
-  } as unknown as Config
+    profile: { id: 'active', name: 'Example', type: 'remote', active: true },
+    active: true,
+    revision: openDocument(yaml).revision,
+    editableYaml: yaml,
+    composedYaml: yaml,
+    schemaVersion: 'test',
+    composition: [],
+    diagnostics: [],
+    conflicts: [],
+  }
 }
 
-describe('composables/useDnsSettings', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
+beforeEach(() => {
+  vi.resetAllMocks()
+  featurePresent = true
+  currentYaml = original
+  api.listProfiles.mockResolvedValue([
+    { id: 'active', active: true, type: 'remote' },
+  ])
+  api.getProfileEditor.mockImplementation(async () => snapshot())
+  api.getRuntimeConfig.mockImplementation(
+    async () => `${currentYaml}secret: runtime-secret-not-for-dns-view\n`,
+  )
+  api.previewProfileEditor.mockImplementation(async (_id, patch) => {
+    const result = applyPatch(currentYaml, patch)
+    return { ...snapshot(result.document.yaml), conflicts: result.conflicts }
+  })
+  api.applyProfileEditor.mockImplementation(async (_id, patch) => {
+    currentYaml = applyPatch(currentYaml, patch).document.yaml
+    return { activeId: 'active', kernel: { status: 'running' } }
+  })
+})
+
+describe('managed DNS settings', () => {
+  it('does not fabricate fake-ip or allow save on a plain Clash API', async () => {
+    featurePresent = false
+    const editor = useDnsSettings()
+    await editor.load()
+    expect(editor.state.value).toBe('unavailable')
+    expect(editor.draft.value).toEqual({})
+    expect(editor.runtimeYaml.value).toBeNull()
+    expect(editor.canEdit.value).toBe(false)
+    expect(await editor.save()).toBe(false)
+    expect(api.listProfiles).not.toHaveBeenCalled()
+    expect(api.getRuntimeConfig).not.toHaveBeenCalled()
+    expect(api.applyProfileEditor).not.toHaveBeenCalled()
   })
 
-  it('syncFromConfig populates the form from the loaded config dns object', () => {
-    const dns = useDnsSettings({ mutate: vi.fn() })
-    dns.syncFromConfig(makeConfig())
-
-    expect(dns.form.enhancedMode).toBe('fake-ip')
-    // multiline lists join the array with newlines for textarea editing
-    expect(dns.form.nameserver).toBe('223.5.5.5\n119.29.29.29')
-    expect(dns.form.fallback).toBe('8.8.8.8\n1.1.1.1')
-    expect(dns.form.fakeIpRange).toBe('198.18.0.1/16')
-    expect(dns.form.useHosts).toBe(true)
+  it('reads the active Profile separately from the runtime file, exposing only DNS', async () => {
+    api.getRuntimeConfig.mockResolvedValue(
+      'secret: private\ndns:\n  enhanced-mode: fake-ip\n',
+    )
+    const editor = useDnsSettings()
+    await editor.load()
+    expect(editor.draft.value['enhanced-mode']).toBe('redir-host')
+    expect(editor.runtimeYaml.value).toContain('fake-ip')
+    expect(editor.runtimeYaml.value).not.toContain('secret')
+    expect(editor.dirty.value).toBe(false)
+    expect(editor.canApply.value).toBe(false)
   })
 
-  it('syncFromConfig tolerates a config without a dns object (defaults)', () => {
-    const dns = useDnsSettings({ mutate: vi.fn() })
-    dns.syncFromConfig(makeConfig({ dns: undefined as any }))
-
-    expect(dns.form.enhancedMode).toBe('fake-ip')
-    expect(dns.form.nameserver).toBe('')
-    expect(dns.form.fallback).toBe('')
-    expect(dns.form.fakeIpRange).toBe('')
-    expect(dns.form.useHosts).toBe(false)
-  })
-
-  it('buildPayload maps the form to the mihomo dns config keys', () => {
-    const dns = useDnsSettings({ mutate: vi.fn() })
-    dns.syncFromConfig(makeConfig())
-    dns.form.nameserver = '1.1.1.1\n8.8.8.8'
-    dns.form.fallback = ''
-    dns.form.enhancedMode = 'redir-host'
-    dns.form.fakeIpRange = '198.18.0.1/16'
-    dns.form.useHosts = false
-
-    expect(dns.buildPayload()).toEqual({
-      'enhanced-mode': 'redir-host',
-      nameserver: ['1.1.1.1', '8.8.8.8'],
-      fallback: [],
-      'fake-ip-range': '198.18.0.1/16',
-      'use-hosts': false,
+  it('leaves omitted fields omitted rather than saving invented defaults', async () => {
+    currentYaml = 'rules: []\n'
+    const editor = useDnsSettings()
+    await editor.load()
+    expect(editor.draft.value).toEqual({})
+    expect(editor.dirty.value).toBe(false)
+    editor.setField('nameserver', ['1.1.1.1'])
+    await editor.preview()
+    await editor.save()
+    expect(openDocument(currentYaml).data.dns).toEqual({
+      nameserver: ['1.1.1.1'],
     })
   })
 
-  it('buildPayload trims and drops blank lines in the nameserver/fallback lists', () => {
-    const dns = useDnsSettings({ mutate: vi.fn() })
-    dns.form.nameserver = '  1.1.1.1  \n\n   \n 8.8.8.8'
-    dns.form.fallback = '\n9.9.9.9\n'
-
-    const payload = dns.buildPayload()
-    expect(payload.nameserver).toEqual(['1.1.1.1', '8.8.8.8'])
-    expect(payload.fallback).toEqual(['9.9.9.9'])
-  })
-
-  it('save PATCHes { dns } via the update mutation with the built payload', async () => {
-    const mutate = vi.fn().mockResolvedValue(undefined)
-    const dns = useDnsSettings({ mutate })
-    dns.syncFromConfig(makeConfig())
-    dns.form.enhancedMode = 'redir-host'
-
-    await dns.save()
-
-    expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith({
-      key: 'dns',
-      value: {
-        'enhanced-mode': 'redir-host',
-        nameserver: ['223.5.5.5', '119.29.29.29'],
-        fallback: ['8.8.8.8', '1.1.1.1'],
-        'fake-ip-range': '198.18.0.1/16',
-        'use-hosts': true,
+  it('previews and applies one DNS-only patch, preserving advanced and unknown fields', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('nameserver', ['1.1.1.1', '8.8.8.8'])
+    editor.setField('ipv6', false)
+    expect(await editor.save()).toBe(false) // Review before apply.
+    expect(await editor.preview()).toBe(true)
+    expect(await editor.save()).toBe(true)
+    expect(api.applyProfileEditor).toHaveBeenCalledTimes(1)
+    const [id, patch] = api.applyProfileEditor.mock.calls[0]!
+    expect(id).toBe('active')
+    expect(
+      patch.operations.every(
+        (item: { target: { path: string[] } }) => item.target.path[0] === 'dns',
+      ),
+    ).toBe(true)
+    const before = openDocument(original).data
+    const after = openDocument(currentYaml).data
+    expect(after).toEqual({
+      ...before,
+      dns: {
+        ...(before.dns as object),
+        nameserver: ['1.1.1.1', '8.8.8.8'],
+        ipv6: false,
       },
     })
-    expect(toast.success).toHaveBeenCalled()
-    expect(toast.error).not.toHaveBeenCalled()
+    expect(editor.runtimeYaml.value).toContain('8.8.8.8')
+    expect(editor.dirty.value).toBe(false)
   })
 
-  it('save surfaces failures via toast.error and does not swallow them', async () => {
-    const mutate = vi.fn().mockRejectedValue(new Error('patch failed'))
-    const dns = useDnsSettings({ mutate })
-    dns.syncFromConfig(makeConfig())
-
-    await dns.save()
-
-    expect(toast.error).toHaveBeenCalled()
-    expect(toast.success).not.toHaveBeenCalled()
-    expect(dns.saving.value).toBe(false)
+  it('edits the full DNS subtree through YAML and invalidates an outdated preview', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setYaml(
+      'dns:\n  nameserver-policy:\n    +.example.com: [1.1.1.1]\n  fallback-filter:\n    geoip: false\n',
+    )
+    expect(editor.yamlError.value).toBe('')
+    await editor.preview()
+    expect(editor.canApply.value).toBe(true)
+    editor.setField('use-hosts', true)
+    expect(editor.previewYaml.value).toBeNull()
+    expect(editor.canApply.value).toBe(false)
+    await editor.preview()
+    await editor.save()
+    expect(openDocument(currentYaml).data.dns).toEqual({
+      'nameserver-policy': { '+.example.com': ['1.1.1.1'] },
+      'fallback-filter': { geoip: false },
+      'use-hosts': true,
+    })
   })
 
-  it('saving() reflects the in-flight mutation so the save button can disable', async () => {
-    let resolveMutate: (v: unknown) => void = () => {}
-    const mutate = vi.fn().mockReturnValue(
-      new Promise((res) => {
-        resolveMutate = res
+  it.each([
+    'dns: [',
+    'dns: []',
+    'dns: {enable: true}\nsecret: forbidden',
+    'dns: {enable: true, enable: false}',
+  ])('blocks invalid or out-of-scope YAML: %s', async (yaml) => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setYaml(yaml)
+    expect(editor.yamlError.value).not.toBe('')
+    expect(editor.canPreview.value).toBe(false)
+    expect(await editor.save()).toBe(false)
+    expect(api.applyProfileEditor).not.toHaveBeenCalled()
+    expect(editor.yaml.value).toBe(yaml)
+  })
+
+  it('shows the composed preview, including changes from merge/script Profiles', async () => {
+    api.previewProfileEditor.mockResolvedValue({
+      ...snapshot(),
+      composedYaml: 'dns:\n  nameserver: [9.9.9.9]\n',
+    })
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('nameserver', ['1.1.1.1'])
+    await editor.preview()
+    expect(editor.previewYaml.value).toContain('9.9.9.9')
+    expect(editor.draft.value.nameserver).toEqual(['1.1.1.1'])
+  })
+
+  it('blocks editing when no Profile is active or the loaded Profile is no longer active', async () => {
+    const editor = useDnsSettings()
+    api.listProfiles.mockResolvedValue([])
+    await editor.load()
+    expect(editor.state.value).toBe('no-active-profile')
+    api.listProfiles.mockResolvedValue([{ id: 'active', active: true }])
+    api.getProfileEditor.mockResolvedValue({ ...snapshot(), active: false })
+    await editor.load()
+    expect(editor.state.value).toBe('conflict')
+    expect(editor.canEdit.value).toBe(false)
+  })
+
+  it('refuses to reactivate an old Profile if the active one changes before Apply', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('enable', false)
+    await editor.preview()
+    api.listProfiles.mockResolvedValue([{ id: 'other', active: true }])
+    expect(await editor.save()).toBe(false)
+    expect(editor.state.value).toBe('conflict')
+    expect(api.applyProfileEditor).not.toHaveBeenCalled()
+  })
+
+  it('keeps the draft and reports validation or restart failures without claiming success', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('enable', false)
+    await editor.preview()
+    api.applyProfileEditor.mockRejectedValue(
+      new Error('kernel validation failed'),
+    )
+    expect(await editor.save()).toBe(false)
+    expect(editor.draft.value.enable).toBe(false)
+    expect(editor.operationError.value).toContain('validation failed')
+    expect(editor.applying.value).toBe(false)
+    expect(currentYaml).toBe(original)
+  })
+
+  it('reports apply conflicts and does not overwrite the draft', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('enable', false)
+    await editor.preview()
+    api.applyProfileEditor.mockRejectedValue({ response: { status: 409 } })
+    expect(await editor.save()).toBe(false)
+    expect(editor.state.value).toBe('conflict')
+    expect(editor.draft.value.enable).toBe(false)
+  })
+
+  it('distinguishes a successful apply followed by a failed readback', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('enable', false)
+    await editor.preview()
+    api.getRuntimeConfig.mockRejectedValue(new Error('offline'))
+    expect(await editor.save()).toBe(true)
+    expect(editor.refreshFailed.value).toBe(true)
+    expect(editor.runtimeYaml.value).toBeNull()
+    expect(editor.runtimeError.value).not.toBe('')
+  })
+
+  it('refreshing runtime feedback never overwrites unsaved edits', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    editor.setField('nameserver', ['9.9.9.9'])
+    const draft = editor.yaml.value
+    await editor.refreshRuntime()
+    expect(editor.yaml.value).toBe(draft)
+    expect(editor.dirty.value).toBe(true)
+  })
+
+  it('discards a stale runtime read that completes after a newer refresh', async () => {
+    const editor = useDnsSettings()
+    await editor.load()
+    let resolveOld!: (value: string) => void
+    api.getRuntimeConfig.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveOld = resolve
       }),
     )
-    const dns = useDnsSettings({ mutate })
-    dns.syncFromConfig(makeConfig())
-
-    const p = dns.save()
-    expect(dns.saving.value).toBe(true)
-    resolveMutate(undefined)
-    await p
-    expect(dns.saving.value).toBe(false)
+    const old = editor.refreshRuntime()
+    api.getRuntimeConfig.mockResolvedValueOnce(
+      'dns: {enhanced-mode: redir-host}\n',
+    )
+    await editor.refreshRuntime()
+    resolveOld('dns: {enhanced-mode: fake-ip}\n')
+    await old
+    expect(editor.runtimeYaml.value).toContain('redir-host')
+    expect(editor.runtimeYaml.value).not.toContain('fake-ip')
   })
 })

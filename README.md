@@ -432,6 +432,33 @@ Schema diagnostics are advisory and never block saving. Activation's
 passes. A **"disable validation"** toggle is available for bleeding-edge mihomo
 keys the bundled schema doesn't know yet.
 
+### DNS settings (desktop / server)
+
+The DNS card on **Config** (under **DNS Query** on narrow screens) edits the Control Agent's active Profile
+when it advertises `visual-config-editor`. Common controls cover resolver lists,
+DNS mode, listening address and toggles; **Complete DNS section (YAML)** also
+edits policies, fallback filters and additional DNS fields without dropping
+unexposed fields. Omitted values remain unset rather than being replaced with
+guessed defaults.
+
+**Review changes** shows the composed DNS section after enabled merge and script
+Profiles. **Validate and apply** uses the existing Profile editor's revision-aware
+patch, kernel validation and restart flow. Remote Profile edits are stored in
+managed local overrides. A conflict or failed validation leaves the draft visible
+and does not report success. Applying restarts the managed Kernel and can
+interrupt connections.
+
+The separate **Kernel configuration file · DNS** view reads the managed Kernel's
+startup file when `runtime-config` is available. It is not a readout of implicit
+defaults or live in-memory DNS state. Refreshing it does not replace unsaved
+edits. Resolver URLs may contain credentials; do not share them in screenshots.
+
+A Hosted Panel connected only to the standard Mihomo Clash API cannot read or
+patch DNS through `/configs`. It shows an explicit capability message instead of
+inventing `fake-ip` or reporting a successful DNS save. Edit and reload Mihomo's
+configuration file in that Runtime Form, or use a managed Desktop App or
+All-in-One Server for the editor above.
+
 ### Kernel versions and custom binaries
 
 Both the desktop app and the server bundle a pinned mihomo release. The current
@@ -586,3 +613,7 @@ Thanks to all the people who contribute to metacubexd!
 - [Vue.js](https://github.com/vuejs/core) - The Progressive JavaScript Framework
 - [daisyUI](https://github.com/saadeghi/daisyui) - Tailwind CSS components
 - [Tailwind CSS](https://tailwindcss.com) - Utility-first CSS framework
+
+### Scheduled WebDAV backups (server)
+
+With `CONTROL_TOKEN` configured, the WebDAV panel also offers an opt-in server-side backup schedule. Enter the WebDAV destination, credentials and directory, choose an interval (1–720 hours) and history retention (0 = unlimited, otherwise 1–365 copies), then save. The server stores credentials and the dashboard settings snapshot in `DATA_DIR/webdav-backup-schedule.json` (mode 0600 on Unix). Protect the data volume and use a trusted HTTPS control connection and WebDAV server. No browser is required once saved. Re-save the schedule to update the browser settings snapshot. Each successful run writes a timestamped JSON snapshot and the usual `metacubexd-backup.json` file. The existing restore semantics still apply (profiles are recreated; remote profiles become local snapshots). The scheduler tracks its own historical filenames locally and only prunes those files. Disabling the schedule removes its local credentials and history index, not remote copies; changing the destination starts a new history index. This is not a full server or Docker volume backup.

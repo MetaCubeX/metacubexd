@@ -53,6 +53,7 @@ export function getAgent(): Agent {
     profilesDir: join(env.dataDir, 'profiles'),
     activeConfigPath: join(env.dataDir, 'active.yaml'),
     agentToken: env.controlToken || undefined,
+    scheduledBackup: true,
     // The agent's supervisor injects these into the active config before
     // spawning mihomo (per Plan 02). external-controller must bind 0.0.0.0 so
     // the published container port is reachable; secret is CLASH_SECRET.
