@@ -8,6 +8,7 @@ import {
   IconWorld,
   IconX,
 } from '@tabler/icons-vue'
+import byteSize from 'byte-size'
 import {
   filterNodesByCapability,
   filterNodesByRegion,
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const proxiesStore = useProxiesStore()
+const connectionsStore = useConnectionsStore()
 const { t } = useI18n()
 
 const groupNames = computed(() => props.groups.map((g) => g.name))
@@ -156,6 +158,12 @@ watch(activeName, () => {
 // initial group. Reveal the selected node once the list is mounted.
 onMounted(() => nextTick(() => scrollSelectedIntoView('auto')))
 
+const activeGroupSpeed = computed(() =>
+  byteSize(
+    connectionsStore.speedGroupByName[activeGroup.value?.name ?? ''] || 0,
+  ).toString(),
+)
+
 function aliveCount(group: ProxyType) {
   return proxiesStore.aliveNodeNames(group.all ?? []).length
 }
@@ -202,6 +210,7 @@ function aliveCount(group: ProxyType) {
       >
         <div class="flex min-w-0 items-center gap-2">
           <div class="flex min-w-0 flex-1 items-center gap-2">
+            <ProxyGroupIcon :icon="activeGroup.icon" />
             <span class="truncate text-lg font-semibold text-base-content">{{
               activeGroup.name
             }}</span>
@@ -216,13 +225,16 @@ function aliveCount(group: ProxyType) {
                 <span class="min-w-0 truncate">{{ activeGroup.now }}</span>
               </template>
             </span>
+            <span class="badge shrink-0 badge-sm badge-secondary"
+              >{{ activeGroupSpeed }}/s</span
+            >
           </div>
           <span class="shrink-0 text-xs text-base-content/45">
             {{ displayNodes.length }}/{{ activeNodes.length }}
           </span>
           <button
             type="button"
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-base-content/10 bg-base-100/60 text-base-content/70 transition-all duration-200 hover:border-primary/30 hover:bg-primary/15 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-base-content/10 bg-base-100/60 text-base-content/70 transition-all duration-200 hover:border-primary/30 hover:bg-primary/15 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
             :disabled="!selectedVisible"
             :title="t('jumpToCurrent')"
             :aria-label="t('jumpToCurrent')"
@@ -230,6 +242,11 @@ function aliveCount(group: ProxyType) {
           >
             <IconTarget :size="18" />
           </button>
+          <!-- Group actions (search, latency test, recommended, unfix) come
+               from the page, which owns them for every display mode. -->
+          <div class="flex shrink-0 items-start gap-1.5">
+            <slot name="actions" :group="activeGroup" />
+          </div>
         </div>
 
         <!-- Quick-filter rail: region · protocol · features. Each facet group
