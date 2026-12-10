@@ -4,6 +4,13 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createWebdavClient } from './webdav'
 
+export class BackupBusyError extends Error {
+  constructor() {
+    super('Backup is busy')
+    this.name = 'BackupBusyError'
+  }
+}
+
 export interface BackupPlan {
   enabled: true
   intervalHours: number
@@ -20,22 +27,31 @@ interface State {
   history: string[]
 }
 
-const HISTORY_NAME = /^metacubexd-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9-]{36}\.json$/
+const HISTORY_NAME =
+  /^metacubexd-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9-]{36}\.json$/
 export const isHistoryName = (name: string) => HISTORY_NAME.test(name)
 
-export function backupPath(dir?: string, filename = 'metacubexd-backup.json'): string {
+export function backupPath(
+  dir?: string,
+  filename = 'metacubexd-backup.json',
+): string {
   const prefix = dir?.replace(/\/+$/, '') ?? ''
-  return prefix ? prefix + '/' + filename : filename
+  return prefix ? `${prefix}/${filename}` : filename
 }
 
-export async function buildBackup(profiles: Pick<ProfileStore, 'list' | 'read'>, uiSettings?: unknown) {
+export async function buildBackup(
+  profiles: Pick<ProfileStore, 'list' | 'read'>,
+  uiSettings?: unknown,
+) {
   const metas = await profiles.list()
   return JSON.stringify({
     version: 1,
-    profiles: await Promise.all(metas.map(async (meta) => ({
-      meta,
-      content: await profiles.read(meta.id),
-    }))),
+    profiles: await Promise.all(
+      metas.map(async (meta) => ({
+        meta,
+        content: await profiles.read(meta.id),
+      })),
+    ),
     ...(uiSettings !== undefined ? { uiSettings } : {}),
   })
 }
@@ -43,18 +59,39 @@ export async function buildBackup(profiles: Pick<ProfileStore, 'list' | 'read'>,
 export function validBackupPlan(input: unknown): input is BackupPlan {
   if (!input || typeof input !== 'object') return false
   const p = input as Partial<BackupPlan>
-  if (p.enabled !== true || typeof p.intervalHours !== 'number' ||
-      !Number.isInteger(p.intervalHours) || p.intervalHours < 1 || p.intervalHours > 720 ||
-      typeof p.retention !== 'number' || !Number.isInteger(p.retention) ||
-      p.retention < 0 || p.retention > 365) return false
+  if (
+    p.enabled !== true ||
+    typeof p.intervalHours !== 'number' ||
+    !Number.isInteger(p.intervalHours) ||
+    p.intervalHours < 1 ||
+    p.intervalHours > 720 ||
+    typeof p.retention !== 'number' ||
+    !Number.isInteger(p.retention) ||
+    p.retention < 0 ||
+    p.retention > 365
+  )
+    return false
   const w = p.webdav
-  if (!w || typeof w.url !== 'string' || typeof w.username !== 'string' ||
-      typeof w.password !== 'string' || (w.dir !== undefined && typeof w.dir !== 'string')) return false
+  if (
+    !w ||
+    typeof w.url !== 'string' ||
+    typeof w.username !== 'string' ||
+    typeof w.password !== 'string' ||
+    (w.dir !== undefined && typeof w.dir !== 'string')
+  )
+    return false
   try {
     const url = new URL(w.url)
-    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
-      !url.search && !url.hash
-  } catch { return false }
+    return (
+      ['https:', 'http:'].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    )
+  } catch {
+    return false
+  }
 }
 
 export function createBackupScheduler(deps: {
@@ -81,7 +118,7 @@ export function createBackupScheduler(deps: {
 
   async function save(state: State) {
     await mkdir(deps.homeDir, { recursive: true })
-    const temp = path + '.' + randomUUID()
+    const temp = `${path}.${randomUUID()}`
     try {
       await writeFile(temp, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
       await rename(temp, path)
@@ -105,7 +142,7 @@ export function createBackupScheduler(deps: {
   }
 
   async function configure(plan: BackupPlan | null) {
-    if (busy) throw new Error('Backup is busy')
+    if (busy) throw new BackupBusyError()
     busy = true
     try {
       if (!plan) {
@@ -115,17 +152,23 @@ export function createBackupScheduler(deps: {
       }
       if (!validBackupPlan(plan)) throw new Error('Invalid backup plan')
       const previous = await load()
-      const same = previous && previous.plan.webdav.url === plan.webdav.url &&
+      const same =
+        previous &&
+        previous.plan.webdav.url === plan.webdav.url &&
         previous.plan.webdav.username === plan.webdav.username &&
         (previous.plan.webdav.dir ?? '') === (plan.webdav.dir ?? '')
       await save({
         plan,
         nextAt: now() + plan.intervalHours * 3_600_000,
         history: same ? previous.history : [],
-        ...(same && previous.lastSuccess !== undefined ? { lastSuccess: previous.lastSuccess } : {}),
+        ...(same && previous.lastSuccess !== undefined
+          ? { lastSuccess: previous.lastSuccess }
+          : {}),
       })
       failures = 0
-    } finally { busy = false }
+    } finally {
+      busy = false
+    }
   }
 
   async function tick() {
@@ -139,7 +182,7 @@ export function createBackupScheduler(deps: {
       try {
         const body = await buildBackup(deps.profiles, uiSettings)
         if (webdav.dir) await client.mkcol(webdav.dir).catch(() => {})
-        const name = 'metacubexd-backup-' + new Date(now()).toISOString().replace(/[:.]/g, '-') + '-' + randomUUID() + '.json'
+        const name = `metacubexd-backup-${new Date(now()).toISOString().replace(/[:.]/g, '-')}-${randomUUID()}.json`
         await client.put(backupPath(webdav.dir, name), body)
         s.history = [...s.history, name]
         await save(s)
@@ -151,7 +194,13 @@ export function createBackupScheduler(deps: {
       } catch {
         failures++
         s.lastError = 'Scheduled WebDAV backup failed'
-        s.nextAt = now() + Math.min(intervalHours * 60, [5, 15, 60][Math.min(failures - 1, 2)]!) * 60_000
+        s.nextAt =
+          now() +
+          Math.min(
+            intervalHours * 60,
+            [5, 15, 60][Math.min(failures - 1, 2)]!,
+          ) *
+            60_000
         await save(s)
         return
       }
@@ -159,25 +208,35 @@ export function createBackupScheduler(deps: {
       // Cleanup failures must not trigger extra uploads or mark a successful
       // snapshot as failed. Retry pruning on the next normal backup.
       try {
-        while (retention > 0 && s.history.length > retention) {
-          const old = s.history[0]!
-          if (!isHistoryName(old)) throw new Error('Invalid history entry')
-          await client.remove(backupPath(webdav.dir, old))
-          s.history.shift()
-          await save(s)
+        if (retention > 0) {
+          while (s.history.length > retention) {
+            const old = s.history[0]!
+            if (!isHistoryName(old)) throw new Error('Invalid history entry')
+            await client.remove(backupPath(webdav.dir, old))
+            s.history.shift()
+            await save(s)
+          }
         }
       } catch {
         s.lastError = 'Backup succeeded; history cleanup failed'
         await save(s)
       }
-    } finally { busy = false }
+    } finally {
+      busy = false
+    }
   }
 
   return {
-    status, configure, tick,
+    status,
+    configure,
+    tick,
     start() {
       if (timer !== undefined) return
-      const run = () => { void tick().catch(() => console.error('[backup] scheduled backup state error')) }
+      const run = () => {
+        void tick().catch(() =>
+          console.error('[backup] scheduled backup state error'),
+        )
+      }
       timer = setInterval(run, 60_000)
       run()
     },

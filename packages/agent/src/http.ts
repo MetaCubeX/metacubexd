@@ -32,6 +32,13 @@ import {
   setResponseHeader,
   setResponseStatus,
 } from 'h3'
+import {
+  BackupBusyError,
+  backupPath,
+  buildBackup,
+  isHistoryName,
+  validBackupPlan,
+} from './backup-scheduler'
 import { fetchGeoAssets } from './kernel/geo'
 import { ConfigPatchConflictError } from './merge'
 import {
@@ -40,9 +47,8 @@ import {
 } from './profile-editor'
 import { SubscriptionFetchError } from './profiles'
 import { TunPreconditionError } from './tun'
-import { createWebdavClient as defaultCreateWebdavClient } from './webdav'
 
-import { backupPath, buildBackup, isHistoryName, validBackupPlan } from './backup-scheduler'
+import { createWebdavClient as defaultCreateWebdavClient } from './webdav'
 
 async function withSubscriptionHttpError<T>(
   action: () => Promise<T>,
@@ -573,14 +579,28 @@ export function createControlRouter(deps: ControlRouterDeps): App {
       `${PREFIX}/backup/schedule`,
       defineEventHandler(async (event) => {
         const body: unknown = await readBody(event)
-        if (!body || typeof body !== 'object' || !('enabled' in body) ||
-            (body.enabled !== false && !validBackupPlan(body))) {
-          throw createError({ statusCode: 400, statusMessage: 'Invalid backup plan' })
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          !('enabled' in body) ||
+          (body.enabled !== false && !validBackupPlan(body))
+        ) {
+          throw createError({
+            statusCode: 400,
+            statusMessage: 'Invalid backup plan',
+          })
         }
-        if ((await backupScheduler.status()).busy) {
-          throw createError({ statusCode: 409, statusMessage: 'Backup is busy' })
+        try {
+          await backupScheduler.configure(validBackupPlan(body) ? body : null)
+        } catch (err) {
+          if (err instanceof BackupBusyError) {
+            throw createError({
+              statusCode: 409,
+              statusMessage: 'Backup is busy',
+            })
+          }
+          throw err
         }
-        await backupScheduler.configure(validBackupPlan(body) ? body : null)
         return backupScheduler.status()
       }),
     )
@@ -614,10 +634,19 @@ export function createControlRouter(deps: ControlRouterDeps): App {
   router.post(
     `${PREFIX}/restore`,
     defineEventHandler(async (event) => {
-      const body = (await readBody(event)) as { webdav: WebdavCredentials; filename?: string }
+      const body = (await readBody(event)) as {
+        webdav: WebdavCredentials
+        filename?: string
+      }
       const { webdav, filename } = body
-      if (filename !== undefined && (typeof filename !== 'string' || !isHistoryName(filename))) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid backup filename' })
+      if (
+        filename !== undefined &&
+        (typeof filename !== 'string' || !isHistoryName(filename))
+      ) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Invalid backup filename',
+        })
       }
       const client = createWebdavClient({
         url: webdav.url,

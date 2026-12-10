@@ -1,5 +1,7 @@
 import type { ConfigPatchV1 } from '@metacubexd/config-editor'
 import type {
+  BackupScheduleInput,
+  BackupScheduleStatus,
   ControlInfo,
   GeoUpdateResult,
   KernelState,
@@ -11,8 +13,6 @@ import type {
   SystemProxyState,
   TunStatus,
   ValidateResult,
-  BackupScheduleInput,
-  BackupScheduleStatus,
   WebdavBackupResult,
   WebdavCredentials,
   WebdavRestoreResult,
@@ -237,9 +237,12 @@ export function useControlApi() {
     // echoes the stored uiSettings for the UI to re-apply.
     webdavBackup: (body: { webdav: WebdavCredentials; uiSettings?: unknown }) =>
       client.post('backup', { json: body }).json<WebdavBackupResult>(),
-    getBackupSchedule: () => client.get('backup/schedule').json<BackupScheduleStatus>(),
+    getBackupSchedule: () =>
+      client.get('backup/schedule').json<BackupScheduleStatus>(),
     setBackupSchedule: (body: BackupScheduleInput) =>
-      client.put('backup/schedule', { json: body }).json<BackupScheduleStatus>(),
+      client
+        .put('backup/schedule', { json: body })
+        .json<BackupScheduleStatus>(),
     webdavRestore: (body: { webdav: WebdavCredentials; filename?: string }) =>
       client.post('restore', { json: body }).json<WebdavRestoreResult>(),
 

@@ -64,7 +64,7 @@ export function createWebdavClient(opts: WebdavClientOptions): WebdavClient {
     async remove(path) {
       const res = await request('DELETE', path)
       if (!res.ok && res.status !== 404) {
-        throw new Error('webdav DELETE failed: ' + res.status)
+        throw new Error(`webdav DELETE failed: ${res.status}`)
       }
     },
 
