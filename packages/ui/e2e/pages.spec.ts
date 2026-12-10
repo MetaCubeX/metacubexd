@@ -390,6 +390,39 @@ describe('e2E Page Tests', () => {
       }
     })
 
+    it('should show the group actions in the master-detail header', async () => {
+      const currentPage = await gotoAppPath(page, '/proxies')
+      await currentPage.setViewportSize({ width: 1024, height: 600 })
+
+      try {
+        await currentPage.getByTitle('Master-detail').click()
+        const detailHeader = currentPage.getByTestId('master-detail-header')
+        const detailList = currentPage.getByTestId(
+          'master-detail-scroll-container',
+        )
+        await currentPage.getByRole('button', { name: /^Auto Select/ }).click()
+
+        await expect(
+          detailHeader.getByTestId('proxy-group-latency-test').isVisible(),
+        ).resolves.toBe(true)
+
+        await detailHeader.getByTestId('proxy-group-search-toggle').click()
+        await detailHeader.getByTestId('proxy-group-search').fill('Japan')
+        await expect
+          .poll(() => detailList.textContent(), { timeout: ELEMENT_TIMEOUT })
+          .not.toContain('Taiwan')
+        await expect(detailList.textContent()).resolves.toContain('Japan')
+
+        await detailHeader.getByTestId('proxy-group-search-clear').click()
+        await expect
+          .poll(() => detailList.textContent(), { timeout: ELEMENT_TIMEOUT })
+          .toContain('Taiwan')
+      } finally {
+        await currentPage.getByTitle('Card').click()
+        await currentPage.setViewportSize({ width: 1920, height: 1080 })
+      }
+    })
+
     it('should scroll the active proxy tab to top on mobile', async () => {
       const currentPage = getPage(page)
       await currentPage.setViewportSize({ width: 390, height: 844 })

@@ -132,7 +132,9 @@ describe('stores/proxies latency state', () => {
     })
     const store = useProxiesStore()
     await store.fetchProxies()
-    expect(store.getLatencyByName('parent', url)).toBe(0)
+    // Group with no interactive probe shows its currently-selected member's
+    // reading (pre-#2287 behavior), not a blank NOT_CONNECTED.
+    expect(store.getLatencyByName('parent', url)).toBe(64)
     expect(store.getLatencyByName(leaf.name, url)).toBe(64)
 
     apiMocks.proxyLatencyTestAPI.mockResolvedValueOnce({ delay: 42 })
@@ -145,7 +147,8 @@ describe('stores/proxies latency state', () => {
     )
     expect(store.getLatencyByName('parent', url)).toBe(42)
     expect(store.getLatencyByName(leaf.name, url)).toBe(64)
-    expect(store.getLatencyByName('child', url)).toBe(0)
+    // `child` resolves to node-a (64ms); shows the member reading, not blank.
+    expect(store.getLatencyByName('child', url)).toBe(64)
 
     apiMocks.proxyLatencyTestAPI.mockResolvedValueOnce({ delay: 51 })
     await store.proxyLatencyTest(leaf.name, 'subscription', url, 5000)
@@ -201,7 +204,8 @@ describe('stores/proxies latency state', () => {
     })
     const store = useProxiesStore()
     await store.fetchProxies()
-    expect(store.getLatencyByName('balance', url)).toBe(0)
+    // Load-balance: single member node-a (64), so average = 64.
+    expect(store.getLatencyByName('balance', url)).toBe(64)
     apiMocks.proxyLatencyTestAPI.mockResolvedValueOnce({ delay: 30 })
     await store.proxyLatencyTest('balance', '', url, 5000)
     expect(apiMocks.proxyLatencyTestAPI).toHaveBeenLastCalledWith(
@@ -441,7 +445,7 @@ describe('stores/proxies latency state', () => {
     const store = useProxiesStore()
     store.proxyProviders = [
       {
-        name: '订阅',
+        name: 'provider-a',
         vehicleType: 'HTTP',
         updatedAt: '2026-05-27T00:00:00.000Z',
         testUrl: 'https://latency.test/provider',
@@ -460,7 +464,7 @@ describe('stores/proxies latency state', () => {
           latency: '',
           xudp: false,
           type: 'ss',
-          provider: '订阅',
+          provider: 'provider-a',
         },
         'node-b': {
           name: 'node-b',
@@ -471,25 +475,25 @@ describe('stores/proxies latency state', () => {
           latency: '',
           xudp: false,
           type: 'ss',
-          provider: '订阅',
+          provider: 'provider-a',
         },
       },
     })
 
-    await store.proxyProviderLatencyTest('订阅')
+    await store.proxyProviderLatencyTest('provider-a')
 
     expect(apiMocks.proxyLatencyTestAPI).toHaveBeenCalledTimes(2)
     expect(apiMocks.proxyLatencyTestAPI).toHaveBeenNthCalledWith(
       1,
       'node-a',
-      '订阅',
+      'provider-a',
       'https://latency.test/provider',
       3000,
     )
     expect(apiMocks.proxyLatencyTestAPI).toHaveBeenNthCalledWith(
       2,
       'node-b',
-      '订阅',
+      'provider-a',
       'https://latency.test/provider',
       3000,
     )
@@ -503,7 +507,7 @@ describe('stores/proxies latency state', () => {
     expect(
       store.getLatencyByName('node-b', 'https://latency.test/provider'),
     ).toBe(88)
-    expect(store.proxyProviderLatencyTestingMap['订阅']).toBe(false)
+    expect(store.proxyProviderLatencyTestingMap['provider-a']).toBe(false)
   })
 
   it('unfixes an automatic group and refreshes proxies', async () => {

@@ -2,7 +2,7 @@
 import type { CurrentIPProvider } from '~/composables/useIPInfo'
 
 import { IconRefresh, IconWorld } from '@tabler/icons-vue'
-import { useIPInfo } from '~/composables/useIPInfo'
+import { isCleanIP, useIPInfo } from '~/composables/useIPInfo'
 
 const { t } = useI18n()
 
@@ -211,7 +211,7 @@ function handleProviderChange(event: Event) {
             VPN
           </span>
           <span
-            v-if="!ipInfo.isProxy && !ipInfo.isVPN"
+            v-if="isCleanIP(ipInfo)"
             class="inline-flex items-center rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold tracking-wide text-success uppercase"
             style="
               background: color-mix(
@@ -222,6 +222,19 @@ function handleProviderChange(event: Event) {
             "
           >
             {{ t('clean') }}
+          </span>
+          <span
+            v-else-if="!ipInfo.isProxy && !ipInfo.isVPN"
+            class="inline-flex items-center rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold tracking-wide text-base-content/60 uppercase"
+            style="
+              background: color-mix(
+                in oklab,
+                var(--color-base-content) 10%,
+                transparent
+              );
+            "
+          >
+            {{ t('detectionUnknown') }}
           </span>
         </div>
       </div>
