@@ -334,4 +334,104 @@ rules:
       }),
     ])
   })
+
+  it('does not mutate document or strip comments when nested set/remove conflicts', () => {
+    const source = '# top comment\nmode: rule # inline comment\n'
+    const result = applyPatch(source, {
+      version: 1,
+      baseRevision: '',
+      operations: [
+        {
+          op: 'set',
+          target: { path: ['dns', 'nameserver'] },
+          expectedHash: hashConfigValue(['8.8.8.8']),
+          value: ['1.1.1.1'],
+        },
+        {
+          op: 'remove',
+          target: { path: ['tun', 'stack'] },
+          expectedHash: hashConfigValue('system'),
+        },
+      ],
+    })
+    expect(result.applied).toBe(0)
+    expect(result.conflicts).toHaveLength(2)
+    expect(result.document.yaml).toBe(source)
+    expect(result.document.data).toEqual({ mode: 'rule' })
+  })
+
+  it('does not create intermediate objects when removing an already absent nested key', () => {
+    const source = 'mode: rule\n'
+    const result = applyPatch(source, {
+      version: 1,
+      baseRevision: '',
+      operations: [
+        {
+          op: 'remove',
+          target: { path: ['dns', 'nameserver'] },
+          expectedHash: hashConfigValue(undefined),
+        },
+      ],
+    })
+    expect(result.conflicts).toEqual([])
+    expect(result.applied).toBe(1)
+    expect(result.document.data).toEqual({ mode: 'rule' })
+  })
+
+  it('rejects duplicate IDs in order and sequence-order operations', () => {
+    expect(() =>
+      applyPatch('proxies:\n  - { name: a, type: direct }\n', {
+        version: 1,
+        baseRevision: '',
+        operations: [
+          {
+            op: 'order',
+            target: { path: ['proxies'], key: 'name' },
+            expectedHash: hashConfigValue(['a']),
+            previousIds: ['a'],
+            ids: ['a', 'a'],
+          },
+        ],
+      }),
+    ).toThrow('Invalid configuration patch')
+
+    expect(() =>
+      applyPatch('rules:\n  - MATCH,DIRECT\n', {
+        version: 1,
+        baseRevision: '',
+        operations: [
+          {
+            op: 'sequence-order',
+            target: { path: ['rules'] },
+            expectedHash: hashConfigValue([]),
+            previousIds: ['id:0', 'id:0'],
+            ids: ['id:0'],
+          },
+        ],
+      }),
+    ).toThrow('Invalid configuration patch')
+  })
+
+  it('validates case-insensitive RULE-SET and ignores inherited Object.prototype sub-rules', () => {
+    const diagnostics = validateDocument({
+      'sub-rules': { custom: ['MATCH,DIRECT'] },
+      rules: [
+        'rule-set,missing-provider,DIRECT',
+        'SUB-RULE,(NETWORK,TCP),toString',
+        'MATCH,DIRECT',
+      ],
+    })
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        path: ['rules', 0],
+        code: 'missing-reference',
+        message: 'Unknown rule provider: missing-provider',
+      }),
+      expect.objectContaining({
+        path: ['rules', 1],
+        code: 'missing-reference',
+        message: 'Unknown sub-rule: toString',
+      }),
+    ])
+  })
 })
