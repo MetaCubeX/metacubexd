@@ -13,6 +13,10 @@ updates:
       # pnpm-workspace.yaml. 0.53+ breaks monaco-yaml's worker bridge and
       # balloons the dist with unused ts/css/html workers (#2101).
       - dependency-name: monaco-editor
+      # nitropack v2 and the agent/server routers use the h3 v1 API.
+      - dependency-name: h3
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: docker
     directory: /
