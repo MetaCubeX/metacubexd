@@ -26,6 +26,14 @@ const toggles = [
 const advanced = ref(false)
 const runtimeVisible = ref(false)
 const message = (value: string) => (te(value) ? t(value) : value)
+const fieldLabelKeys: Record<string, string> = {
+  'fake-ip-range': 'dnsFakeIpRange',
+  'use-hosts': 'dnsUseHosts',
+  nameserver: 'dnsNameserver',
+  fallback: 'dnsFallback',
+}
+const fieldLabel = (key: string) =>
+  fieldLabelKeys[key] ? t(fieldLabelKeys[key]) : key
 
 watch(
   ready,
@@ -162,7 +170,14 @@ async function apply() {
               class="flex flex-col gap-1 text-sm"
               :for="`dns-${key}`"
             >
-              {{ key }}
+              <span>
+                {{ fieldLabel(key) }}
+                <span
+                  v-if="fieldLabelKeys[key]"
+                  class="ml-1 font-mono text-xs text-base-content/50"
+                  >{{ key }}</span
+                >
+              </span>
               <input
                 :id="`dns-${key}`"
                 class="input-bordered input w-full font-mono input-sm"
@@ -177,7 +192,14 @@ async function apply() {
               class="flex flex-col gap-1 text-sm"
               :for="`dns-${key}`"
             >
-              {{ key }}
+              <span>
+                {{ fieldLabel(key) }}
+                <span
+                  v-if="fieldLabelKeys[key]"
+                  class="ml-1 font-mono text-xs text-base-content/50"
+                  >{{ key }}</span
+                >
+              </span>
               <select
                 :id="`dns-${key}`"
                 class="select-bordered select w-full select-sm"
@@ -195,7 +217,14 @@ async function apply() {
               class="flex flex-col gap-1 text-sm"
               :for="`dns-${key}`"
             >
-              {{ key }}
+              <span>
+                {{ fieldLabel(key) }}
+                <span
+                  v-if="fieldLabelKeys[key]"
+                  class="ml-1 font-mono text-xs text-base-content/50"
+                  >{{ key }}</span
+                >
+              </span>
               <textarea
                 :id="`dns-${key}`"
                 class="textarea-bordered textarea w-full font-mono text-xs"
