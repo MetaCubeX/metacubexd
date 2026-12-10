@@ -321,6 +321,7 @@
   "organization": "组织",
   "proxyDetection": "代理检测",
   "clean": "正常",
+  "detectionUnknown": "未知",
   "networkLatency": "网络延迟",
   "average": "平均",
   "timeout": "超时",

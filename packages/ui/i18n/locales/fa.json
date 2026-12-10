@@ -321,6 +321,7 @@
   "organization": "سازمان",
   "proxyDetection": "تشخیص پروکسی",
   "clean": "تمیز",
+  "detectionUnknown": "نامشخص",
   "networkLatency": "تأخیر شبکه",
   "average": "میانگین",
   "timeout": "وقفه زمانی",
