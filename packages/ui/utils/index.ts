@@ -1,4 +1,7 @@
-import type { NodePerformanceData } from '~/stores/nodeRecommendation'
+import type {
+  NodePerformanceData,
+  ScoringWeights,
+} from '~/stores/nodeRecommendation'
 import type { Rule } from '~/types'
 import byteSize from 'byte-size'
 import dayjs from 'dayjs'
@@ -134,8 +137,8 @@ export function randomUUID(): string {
   }
 
   const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6]! & 0x0F) | 0x40 // version 4
-  bytes[8] = (bytes[8]! & 0x3F) | 0x80 // variant 10
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40 // version 4
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80 // variant 10
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
@@ -178,23 +181,6 @@ export function formatDuration(startTime: number, endTime: number) {
   if (seconds > 0 && days === 0) parts.push(`${seconds}s`)
 
   return parts.length > 0 ? parts.join(' ') : '0s'
-}
-
-export function formatDateRange(
-  startTime: number,
-  endTime: number,
-  locale: string = 'en',
-) {
-  // Map i18n locale codes to dayjs locale codes
-  const dayjsLocale = locale === 'zh' ? 'zh-cn' : locale === 'ru' ? 'ru' : 'en'
-  const start = dayjs(startTime)
-  const end = dayjs(endTime)
-
-  if (start.isSame(end, 'day')) {
-    return `${start.locale(dayjsLocale).format('MMM D, YYYY HH:mm')} - ${end.locale(dayjsLocale).format('HH:mm')}`
-  }
-
-  return `${start.locale(dayjsLocale).format('MMM D, HH:mm')} - ${end.locale(dayjsLocale).format('MMM D, HH:mm')}`
 }
 
 // Proxy helpers
@@ -291,6 +277,7 @@ export function sortProxiesByOrderingType({
   latencyQualityMap,
   urlForLatencyTest,
   performanceData,
+  scoringWeights,
 }: {
   proxyNames: string[]
   orderingType: PROXIES_ORDERING_TYPE
@@ -300,81 +287,72 @@ export function sortProxiesByOrderingType({
   latencyQualityMap: LatencyQualityMap
   urlForLatencyTest: string
   performanceData?: Map<string, NodePerformanceData>
+  scoringWeights?: ScoringWeights
 }) {
   if (orderingType === PROXIES_ORDERING_TYPE.NATURAL) {
     return proxyNames
   }
 
   const finalTestUrl = testUrl || urlForLatencyTest
+  const needsScore =
+    orderingType === PROXIES_ORDERING_TYPE.QUALITY_ASC ||
+    orderingType === PROXIES_ORDERING_TYPE.QUALITY_DESC
 
-  return [...proxyNames].sort((a, b) => {
-    const prevLatency = getLatencyByName(a, finalTestUrl)
-    const nextLatency = getLatencyByName(b, finalTestUrl)
+  // Precompute sort metadata once per item (O(N)) rather than inside every comparison (O(N log N)).
+  const keyed = proxyNames.map((name) => {
+    const latency = getLatencyByName(name, finalTestUrl)
+    const isGroup = isProxyGroup?.(name) ?? false
+    let score = 0
+    if (needsScore) {
+      const data = performanceData?.get(name)
+      score = data ? calculateNodeScore(data, scoringWeights) : 0
+    }
+    return { name, latency, isGroup, score }
+  })
 
-    const prevIsProxyGroup = isProxyGroup?.(a) ?? false
-    const nextIsProxyGroup = isProxyGroup?.(b) ?? false
-    const proxyGroupPriority =
-      Number(nextIsProxyGroup) - Number(prevIsProxyGroup)
-
+  keyed.sort((a, b) => {
+    const proxyGroupPriority = Number(b.isGroup) - Number(a.isGroup)
     if (proxyGroupPriority !== 0) {
       return proxyGroupPriority
     }
 
     switch (orderingType) {
       case PROXIES_ORDERING_TYPE.LATENCY_ASC:
-        if (prevLatency === latencyQualityMap.NOT_CONNECTED) return 1
-        if (nextLatency === latencyQualityMap.NOT_CONNECTED) return -1
-        return prevLatency - nextLatency
+        if (a.latency === latencyQualityMap.NOT_CONNECTED) return 1
+        if (b.latency === latencyQualityMap.NOT_CONNECTED) return -1
+        return a.latency - b.latency
 
       case PROXIES_ORDERING_TYPE.LATENCY_DESC:
-        if (prevLatency === latencyQualityMap.NOT_CONNECTED) return 1
-        if (nextLatency === latencyQualityMap.NOT_CONNECTED) return -1
-        return nextLatency - prevLatency
+        if (a.latency === latencyQualityMap.NOT_CONNECTED) return 1
+        if (b.latency === latencyQualityMap.NOT_CONNECTED) return -1
+        return b.latency - a.latency
 
       case PROXIES_ORDERING_TYPE.NAME_ASC:
-        return a.localeCompare(b)
+        return a.name.localeCompare(b.name)
 
       case PROXIES_ORDERING_TYPE.NAME_DESC:
-        return b.localeCompare(a)
+        return b.name.localeCompare(a.name)
 
-      case PROXIES_ORDERING_TYPE.QUALITY_ASC: {
-        // A node that is unreachable right now must sink to the bottom no matter
-        // how good its historical quality score is — a stale good run shouldn't
-        // outrank a node that actually connects.
-        if (prevLatency === latencyQualityMap.NOT_CONNECTED) return 1
-        if (nextLatency === latencyQualityMap.NOT_CONNECTED) return -1
+      case PROXIES_ORDERING_TYPE.QUALITY_ASC:
+        if (a.latency === latencyQualityMap.NOT_CONNECTED) return 1
+        if (b.latency === latencyQualityMap.NOT_CONNECTED) return -1
+        if (a.score === 0 && b.score > 0) return 1
+        if (b.score === 0 && a.score > 0) return -1
+        return a.score - b.score
 
-        const prevData = performanceData?.get(a)
-        const nextData = performanceData?.get(b)
-        const prevScore = prevData ? calculateNodeScore(prevData) : 0
-        const nextScore = nextData ? calculateNodeScore(nextData) : 0
-
-        if (prevScore === 0 && nextScore > 0) return 1
-        if (nextScore === 0 && prevScore > 0) return -1
-        return prevScore - nextScore
-      }
-
-      case PROXIES_ORDERING_TYPE.QUALITY_DESC: {
-        // A node that is unreachable right now must sink to the bottom no matter
-        // how good its historical quality score is — a stale good run shouldn't
-        // outrank a node that actually connects.
-        if (prevLatency === latencyQualityMap.NOT_CONNECTED) return 1
-        if (nextLatency === latencyQualityMap.NOT_CONNECTED) return -1
-
-        const prevData = performanceData?.get(a)
-        const nextData = performanceData?.get(b)
-        const prevScore = prevData ? calculateNodeScore(prevData) : 0
-        const nextScore = nextData ? calculateNodeScore(nextData) : 0
-
-        if (prevScore === 0 && nextScore > 0) return 1
-        if (nextScore === 0 && prevScore > 0) return -1
-        return nextScore - prevScore
-      }
+      case PROXIES_ORDERING_TYPE.QUALITY_DESC:
+        if (a.latency === latencyQualityMap.NOT_CONNECTED) return 1
+        if (b.latency === latencyQualityMap.NOT_CONNECTED) return -1
+        if (a.score === 0 && b.score > 0) return 1
+        if (b.score === 0 && a.score > 0) return -1
+        return b.score - a.score
 
       default:
         return 0
     }
   })
+
+  return keyed.map((item) => item.name)
 }
 
 export function filterProxiesByAvailability({
@@ -421,7 +399,7 @@ export function filterProxiesByName(proxyNames: string[], keyword: string) {
 // use non-standard region tokens.
 export const REGION_OTHER = '__other__'
 
-const FLAG_OFFSET = 0x1F1E6 // regional indicator 'A'
+const FLAG_OFFSET = 0x1f1e6 // regional indicator 'A'
 const A_CHARCODE = 0x41 // 'A'
 
 // Common proxy-region ISO codes accepted as a *leading text token* (e.g.
@@ -482,7 +460,8 @@ function leadingFlagToCode(name: string): string | null {
 
 // alpha-2 code → flag emoji (always renderable in a chip).
 export function codeToFlag(code: string): string {
-  if (code.length !== 2) return ''
+  if (code.length !== 2 || !isAsciiLetter(code[0]) || !isAsciiLetter(code[1]))
+    return ''
   return [...code.toUpperCase()]
     .map((c) =>
       String.fromCodePoint(FLAG_OFFSET + (c.charCodeAt(0) - A_CHARCODE)),
@@ -759,30 +738,6 @@ export function sortRulesByOrderingType(
         return 0 // defensive: unknown stored value -> input order
     }
   })
-}
-
-// String boolean map helper
-export function useStringBooleanMap() {
-  const map = ref<Record<string, boolean>>({})
-
-  const set = (name: string, value: boolean) => {
-    map.value = { ...map.value, [name]: value }
-  }
-
-  const setWithCallback = async (
-    name: string,
-    callback: () => Promise<void>,
-  ) => {
-    set(name, true)
-    try {
-      await callback()
-    } catch {
-      /* empty */
-    }
-    set(name, false)
-  }
-
-  return { map, set, setWithCallback }
 }
 
 // Table filter helper

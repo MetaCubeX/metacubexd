@@ -45,8 +45,7 @@ export default antfu({
       },
     ],
 
-    // Vue - relax rules
-    'vue/no-mutating-props': 'off',
+    // Vue - relax formatting rules (handled by Prettier)
     'vue/one-component-per-file': 'off',
     'vue/no-template-shadow': 'off',
     'vue/no-unused-vars': 'off',
@@ -62,9 +61,10 @@ export default antfu({
     // Node
     'node/prefer-global/process': 'off',
 
-    // Other
+    // Other (Prettier owns number-literal casing)
     'no-alert': 'off',
     'antfu/top-level-function': 'off',
     'antfu/if-newline': 'off',
+    'unicorn/number-literal-case': 'off',
   },
 })

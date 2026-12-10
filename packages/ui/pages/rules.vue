@@ -34,7 +34,6 @@ import {
   formatTimeFromNow,
   getRuleFacets,
   sortRulesByOrderingType,
-  useStringBooleanMap,
 } from '~/utils'
 
 const { t, locale } = useI18n()
@@ -62,8 +61,7 @@ const toggleRuleDisabledMutation = useToggleRuleDisabledMutation()
 const activeTab = ref<'rules' | 'ruleProviders'>('rules')
 const globalFilter = ref('')
 
-const { map: updatingMap, setWithCallback: setUpdatingMap } =
-  useStringBooleanMap()
+const { isBusy: isUpdating, run: runUpdating } = useBusyKeys()
 
 // Virtual scroll refs
 const rulesParentRef = ref<HTMLElement | null>(null)
@@ -159,16 +157,24 @@ const filteredRuleProviders = computed(() =>
 )
 
 async function onToggleRuleDisabled(rule: Rule) {
-  await setUpdatingMap(`rule-${rule.index}`, () =>
-    toggleRuleDisabledMutation.mutateAsync({
-      index: rule.index,
-      disabled: !rule.extra?.disabled,
-    }),
-  )
+  try {
+    await runUpdating(`rule-${rule.index}`, () =>
+      toggleRuleDisabledMutation.mutateAsync({
+        index: rule.index,
+        disabled: !rule.extra?.disabled,
+      }),
+    )
+  } catch {
+    /* handled by query layer */
+  }
 }
 
 async function onUpdateProvider(name: string) {
-  await setUpdatingMap(name, () => updateProviderMutation.mutateAsync(name))
+  try {
+    await runUpdating(name, () => updateProviderMutation.mutateAsync(name))
+  } catch {
+    /* handled by query layer */
+  }
 }
 
 async function onUpdateAllProvider() {
@@ -513,7 +519,7 @@ async function openFullEditor() {
                       :checked="!item.data.extra?.disabled"
                       class="toggle shrink-0 toggle-primary toggle-sm"
                       type="checkbox"
-                      :disabled="updatingMap[`rule-${item.data.index}`]"
+                      :disabled="isUpdating(`rule-${item.data.index}`)"
                       @change="onToggleRuleDisabled(item.data)"
                     />
 
@@ -649,14 +655,15 @@ async function openFullEditor() {
                     </div>
                     <Button
                       class="flex h-7 w-7 items-center justify-center rounded-lg border border-base-content/8 bg-base-content/5 transition-all duration-200 hover:border-primary/30 hover:bg-primary/15 hover:text-primary"
-                      :disabled="updatingMap[item.data.name]"
+                      :disabled="isUpdating(item.data.name)"
                       @click="onUpdateProvider(item.data.name)"
                     >
                       <IconReload
                         :size="16"
                         :class="{
-                          'animate-spin text-success':
-                            updatingMap[item.data.name],
+                          'animate-spin text-success': isUpdating(
+                            item.data.name,
+                          ),
                         }"
                       />
                     </Button>

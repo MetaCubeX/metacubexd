@@ -1,3 +1,4 @@
+import { effectScope } from 'vue'
 import {
   clearBackgroundImage,
   loadBackgroundImage,
@@ -89,8 +90,7 @@ export function useAppearance() {
   // when it is enabled. Its @font-face only covers flag code points.
   const FONT_FALLBACK = `'Ubuntu', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif`
   const rootFontFamily = computed(() => {
-    if (!configStore.fontFamily)
-      return ''
+    if (!configStore.fontFamily) return ''
     const stack = `${configStore.fontFamily}, ${FONT_FALLBACK}`
     return configStore.enableTwemoji ? `'Twemoji Mozilla', ${stack}` : stack
   })
@@ -109,17 +109,21 @@ export function useAppearance() {
     }
   }
 
-  // Wire reactive application of theme colors. Idempotent across call sites.
+  // Wire reactive application of theme colors in a detached scope so it
+  // stays alive even if the first calling component unmounts.
   if (import.meta.client && !initialized) {
     initialized = true
-    watch(
-      [
-        () => configStore.enableCustomThemeColors,
-        () => configStore.customThemeColors,
-      ],
-      applyCustomThemeColors,
-      { deep: true, immediate: true },
-    )
+    const scope = effectScope(true)
+    scope.run(() => {
+      watch(
+        [
+          () => configStore.enableCustomThemeColors,
+          () => configStore.customThemeColors,
+        ],
+        applyCustomThemeColors,
+        { deep: true, immediate: true },
+      )
+    })
   }
 
   return {

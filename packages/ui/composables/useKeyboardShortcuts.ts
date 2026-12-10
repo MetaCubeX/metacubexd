@@ -2,6 +2,15 @@ import type { ShortcutAction } from '~/constants/shortcuts'
 import { useActiveElement } from '@vueuse/core'
 import { ROUTES } from '~/constants'
 
+interface ParsedShortcuts {
+  singles: Map<string, ShortcutAction>
+  sequences: Map<string, Map<string, ShortcutAction>>
+}
+
+function normalizeKey(key: string): string {
+  return key.length === 1 ? key.toLowerCase() : key.toLowerCase()
+}
+
 export function useKeyboardShortcuts() {
   const router = useRouter()
   const shortcutsStore = useShortcutsStore()
@@ -22,29 +31,27 @@ export function useKeyboardShortcuts() {
     )
   })
 
-  // Track "g" prefix for navigation shortcuts
-  const gPrefixActive = ref(false)
-  const gPrefixTimeout = ref<ReturnType<typeof setTimeout> | null>(null)
+  // Track active two-key sequence prefix (e.g. "g" for "g+o")
+  const activePrefix = ref<string | null>(null)
+  const gPrefixActive = computed(() => activePrefix.value !== null)
+  const prefixTimeout = ref<ReturnType<typeof setTimeout> | null>(null)
 
-  // Track if listeners are already setup
   let listenersSetup = false
 
-  // Clear g prefix after timeout
-  const clearGPrefix = () => {
-    gPrefixActive.value = false
-    if (gPrefixTimeout.value) {
-      clearTimeout(gPrefixTimeout.value)
-      gPrefixTimeout.value = null
+  const clearPrefix = () => {
+    activePrefix.value = null
+    if (prefixTimeout.value) {
+      clearTimeout(prefixTimeout.value)
+      prefixTimeout.value = null
     }
   }
 
-  // Set g prefix with timeout
-  const setGPrefix = () => {
-    gPrefixActive.value = true
-    if (gPrefixTimeout.value) {
-      clearTimeout(gPrefixTimeout.value)
+  const setPrefix = (prefix: string) => {
+    activePrefix.value = prefix
+    if (prefixTimeout.value) {
+      clearTimeout(prefixTimeout.value)
     }
-    gPrefixTimeout.value = setTimeout(clearGPrefix, 1500) // 1.5s timeout
+    prefixTimeout.value = setTimeout(clearPrefix, 1500)
   }
 
   // Action handlers
@@ -59,11 +66,9 @@ export function useKeyboardShortcuts() {
       window.location.reload()
     },
     closeModal: () => {
-      // Close help modal if open
       if (shortcutsStore.isHelpModalOpen) {
         shortcutsStore.closeHelpModal()
       }
-      // Emit event for other modals
       window.dispatchEvent(new CustomEvent('shortcut:close-modal'))
     },
     showHelp: () => {
@@ -71,82 +76,86 @@ export function useKeyboardShortcuts() {
     },
   }
 
-  // Execute action by shortcut key
   const executeAction = (action: ShortcutAction) => {
-    const handler = actionHandlers[action]
-    if (handler) {
-      handler()
-    }
+    actionHandlers[action]?.()
   }
 
-  // Navigation key mapping
-  const navigationKeyMap: Record<string, ShortcutAction> = {
-    o: 'goToOverview',
-    p: 'goToProxies',
-    c: 'goToConnections',
-    u: 'goToRules',
-    l: 'goToLogs',
-    s: 'goToConfig',
-  }
+  // Dynamically derive single-key and two-key sequence maps from shortcutsStore
+  const parsedShortcuts = computed<ParsedShortcuts>(() => {
+    const singles = new Map<string, ShortcutAction>()
+    const sequences = new Map<string, Map<string, ShortcutAction>>()
+    for (const [action, binding] of Object.entries(
+      shortcutsStore.shortcuts,
+    ) as [ShortcutAction, string][]) {
+      if (!binding) continue
+      const parts = binding.split('+').map((part) => normalizeKey(part.trim()))
+      if (parts.length === 2 && parts[0] && parts[1]) {
+        let group = sequences.get(parts[0])
+        if (!group) {
+          group = new Map()
+          sequences.set(parts[0], group)
+        }
+        group.set(parts[1], action)
+      } else if (parts.length === 1 && parts[0]) {
+        singles.set(parts[0], action)
+      }
+    }
+    return { singles, sequences }
+  })
 
   // Keyboard event handler
   const handleKeyDown = (event: KeyboardEvent) => {
-    // Skip if in input field
     if (isInputFocused.value) return
-
-    // Suppress all global shortcuts while the first-run wizard owns the screen.
-    // Its overlay is a div[role=dialog], not a native <dialog>, so this window
-    // listener still fires otherwise — a stray `r` would reload the page and a
-    // `g`+key would navigate behind the overlay. The wizard handles Escape.
     if (shortcutsStore.isOnboardingOpen) return
 
-    const key = event.key.toLowerCase()
+    const rawKey = event.key
+    const key =
+      event.shiftKey && (rawKey === '/' || rawKey === '?')
+        ? '?'
+        : normalizeKey(rawKey)
 
-    // Handle Escape
+    const { singles, sequences } = parsedShortcuts.value
+
+    // Always allow Escape-bound closeModal without modifier interference
     if (key === 'escape') {
-      executeAction('closeModal')
+      clearPrefix()
+      const escapeAction = singles.get('escape')
+      if (escapeAction) executeAction(escapeAction)
       return
     }
 
-    // Handle ? (Shift + /)
-    if (event.shiftKey && (key === '/' || key === '?')) {
-      event.preventDefault()
-      executeAction('showHelp')
-      return
-    }
-
-    // Handle g prefix
-    if (key === 'g' && !gPrefixActive.value) {
-      setGPrefix()
-      return
-    }
-
-    // Handle navigation shortcuts (g + key, ignore if modifier keys are pressed)
-    if (gPrefixActive.value) {
-      if (event.metaKey || event.ctrlKey) {
-        clearGPrefix()
+    // Complete an active two-key sequence (e.g. g then r)
+    if (activePrefix.value !== null) {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        clearPrefix()
         return
       }
-      const action = navigationKeyMap[key]
+      const action = sequences.get(activePrefix.value)?.get(key)
+      clearPrefix()
       if (action) {
         event.preventDefault()
         executeAction(action)
-        clearGPrefix()
-        return
       }
-      // Clear g prefix on invalid navigation key
-      clearGPrefix()
       return
     }
 
-    // Handle r for refresh (only if g prefix is not active and no modifier keys)
-    if (key === 'r' && !event.metaKey && !event.ctrlKey) {
+    // Ignore browser/OS modifier combinations (e.g. Cmd+G Find Next, Cmd+R)
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+
+    // Arm sequence prefix when the key starts a configured sequence
+    if (!event.shiftKey && sequences.has(key)) {
+      setPrefix(key)
+      return
+    }
+
+    // Match single-key bindings (including '?' via Shift+/)
+    const action = singles.get(key)
+    if (action) {
       event.preventDefault()
-      executeAction('refresh')
+      executeAction(action)
     }
   }
 
-  // Setup keyboard listeners using native event listener
   const setupKeyboardListeners = () => {
     if (typeof window !== 'undefined' && !listenersSetup) {
       listenersSetup = true
@@ -154,13 +163,12 @@ export function useKeyboardShortcuts() {
     }
   }
 
-  // Cleanup on unmount
   onUnmounted(() => {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleKeyDown)
       listenersSetup = false
     }
-    clearGPrefix()
+    clearPrefix()
   })
 
   return {

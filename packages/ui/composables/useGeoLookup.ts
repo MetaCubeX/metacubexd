@@ -1,5 +1,12 @@
 import type { IPProvider } from '~/types/network'
 import ky from 'ky'
+import { codeToFlag } from '~/utils'
+import {
+  createDebouncedLruStorage,
+  expandIPv6Groups,
+  isDecimalOctet,
+  parseProviderIPInfo,
+} from '~/utils/ipProviders'
 
 // Subset of IPInfo surfaced per-connection in the table / details modal.
 export interface GeoInfo {
@@ -20,150 +27,17 @@ const GEO_ENDPOINTS: Record<IPProvider, (ip: string) => string> = {
   'internetdata.io': (ip) => `https://api.internetdata.io/${ip}`,
 }
 
-function isAsciiLetters(value: string): boolean {
-  if (!value) return false
-  for (const char of value.toLowerCase()) {
-    if (char < 'a' || char > 'z') return false
-  }
-  return true
-}
-
-function isDecimalOctet(part: string): boolean {
-  if (part.length < 1 || part.length > 3) return false
-  for (const char of part) {
-    if (char < '0' || char > '9') return false
-  }
-  return Number(part) <= 255
-}
-
-function isHexGroup(group: string): boolean {
-  if (group.length < 1 || group.length > 4) return false
-  for (const char of group.toLowerCase()) {
-    const isDigit = char >= '0' && char <= '9'
-    const isHexLetter = char >= 'a' && char <= 'f'
-    if (!isDigit && !isHexLetter) return false
-  }
-  return true
-}
-
-function parseIPv6FirstGroup(ip: string): number | null {
-  const noZone = ip.split('%')[0]!
-  const halves = noZone.split('::')
-  if (halves.length > 2) return null
-  const head = halves[0] ? halves[0].split(':') : []
-  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
-  if (halves.length === 2) {
-    if (8 - head.length - tail.length <= 0) return null
-  } else if (head.length !== 8) {
-    return null
-  }
-  if (![...head, ...tail].every(isHexGroup)) return null
-  return head[0] ? Number.parseInt(head[0], 16) : 0
-}
-
-function parseIPSB(data: Record<string, unknown>): GeoInfo {
-  return {
-    countryCode: data.country_code as string | undefined,
-    country: data.country as string | undefined,
-    city: data.city as string | undefined,
-    asn: data.asn as number | undefined,
-    org: data.asn_organization as string | undefined,
-  }
-}
-
-function parseIPWhoIs(data: Record<string, unknown>): GeoInfo {
-  const connection = data.connection as
-    { asn?: number; org?: string } | undefined
-  return {
-    countryCode: data.country_code as string | undefined,
-    country: data.country as string | undefined,
-    city: data.city as string | undefined,
-    asn: connection?.asn,
-    org: connection?.org,
-  }
-}
-
-function parseIPAPI(data: Record<string, unknown>): GeoInfo {
-  const location = data.location as
-    { country_code?: string; country?: string; city?: string } | undefined
-  const asn = data.asn as { asn?: number; org?: string } | undefined
-  return {
-    countryCode: location?.country_code,
-    country: location?.country,
-    city: location?.city,
-    asn: asn?.asn,
-    org: asn?.org,
-  }
-}
-
-function parseVPNDetection(data: Record<string, unknown>): GeoInfo {
-  const location = data.location as
-    { country?: string; country_name?: string } | undefined
-  const asn = data.asn as { asn?: number; name?: string } | undefined
-  return {
-    countryCode: location?.country,
-    country: location?.country_name,
-    asn: asn?.asn,
-    org: asn?.name,
-  }
-}
-
-function parseInternetData(data: Record<string, unknown>): GeoInfo {
-  const location = data.location as
-    { country?: string; country_name?: string; city?: string } | undefined
-  const asn = data.asn as { asn?: number; name?: string } | undefined
-  const company = data.company as { name?: string } | undefined
-  return {
-    countryCode: location?.country,
-    country: location?.country_name,
-    city: location?.city,
-    asn: asn?.asn,
-    org: company?.name ?? asn?.name,
-  }
-}
-
-function parseGeoResponse(
-  provider: IPProvider,
-  data: Record<string, unknown>,
-): GeoInfo {
-  switch (provider) {
-    case 'ip.sb':
-      return parseIPSB(data)
-    case 'ipwho.is':
-      return parseIPWhoIs(data)
-    case 'ipapi.is':
-      return parseIPAPI(data)
-    case 'vpndetection.io':
-      return parseVPNDetection(data)
-    case 'internetdata.io':
-      return parseInternetData(data)
-  }
-}
-
-// Convert an ISO 3166-1 alpha-2 country code to its flag emoji using regional
-// indicator symbols. Returns '' for invalid input.
 export function countryCodeToFlagEmoji(code: string | undefined): string {
-  if (!code || code.length !== 2 || !isAsciiLetters(code)) return ''
-  const A = 0x1F1E6
-  const base = 'A'.charCodeAt(0)
-  const upper = code.toUpperCase()
-  return (
-    String.fromCodePoint(A + (upper.charCodeAt(0) - base)) +
-    String.fromCodePoint(A + (upper.charCodeAt(1) - base))
-  )
+  return code ? codeToFlag(code) : ''
 }
 
-// IPv4 in dotted-decimal, then a few well-known reserved ranges that should
-// never hit the network. IPv6 handling covers loopback / unique-local /
-// link-local prefixes.
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split('.')
   if (parts.length !== 4) return null
   let value = 0
   for (const part of parts) {
     if (!isDecimalOctet(part)) return null
-    const n = Number(part)
-    value = value * 256 + n
+    value = value * 256 + Number(part)
   }
   return value >>> 0
 }
@@ -195,8 +69,9 @@ export function isPrivateOrReservedIP(ip: string | undefined): boolean {
 
   const lower = ip.toLowerCase()
   if (lower === '::1' || lower === '::') return true
-  const firstGroup = parseIPv6FirstGroup(lower)
-  if (firstGroup === null) return true
+  const groups = expandIPv6Groups(lower)
+  if (!groups) return true
+  const firstGroup = Number.parseInt(groups[0]!, 16)
   // fc00::/7 (unique local) -> first hextet fc.. or fd..
   if ((firstGroup & 0xFE00) === 0xFC00) return true
   // fe80::/10 (link local)
@@ -205,62 +80,19 @@ export function isPrivateOrReservedIP(ip: string | undefined): boolean {
   return false
 }
 
-// Module-level caches shared across all callers (singleton). The in-memory Map
-// is the hot path; the localStorage layer is an LRU persisted across reloads.
+// Module-level caches shared across all callers (singleton). The non-reactive
+// Map is the hot lookup gate so `watchEffect` callers do not subscribe to every
+// resolved IP key (`O(N²)` re-scan).
 const memoryCache = new Map<string, GeoInfo>()
 const inflight = new Map<string, Promise<GeoInfo | null>>()
-
-const GEO_CACHE_KEY = 'geoIPCache'
-const GEO_CACHE_CAP = 500
-
-type PersistedCache = Record<string, GeoInfo>
-
-function readPersistedCache(): PersistedCache {
-  try {
-    const raw = localStorage.getItem(GEO_CACHE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object'
-      ? (parsed as PersistedCache)
-      : {}
-  } catch {
-    return {}
-  }
-}
-
-function writePersistedCache(cache: PersistedCache): void {
-  try {
-    const keys = Object.keys(cache)
-    // LRU: drop oldest insertion-order keys past the cap.
-    if (keys.length > GEO_CACHE_CAP) {
-      const trimmed: PersistedCache = {}
-      for (const key of keys.slice(keys.length - GEO_CACHE_CAP)) {
-        const value = cache[key]
-        if (value) trimmed[key] = value
-      }
-      cache = trimmed
-    }
-    localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache))
-  } catch {
-    // Quota / serialization failures are non-fatal — geo is best-effort.
-  }
-}
-
-function persistGeo(ip: string, info: GeoInfo): void {
-  const cache = readPersistedCache()
-  // Re-insert at the end to mark as most-recently-used.
-  delete cache[ip]
-  cache[ip] = info
-  writePersistedCache(cache)
-}
+const persistedStorage = createDebouncedLruStorage<GeoInfo>('geoIPCache', 500)
 
 let hydrated = false
 
 function hydrateMemoryFromPersisted(): void {
   if (hydrated) return
   hydrated = true
-  const cache = readPersistedCache()
-  for (const [ip, info] of Object.entries(cache)) {
+  for (const [ip, info] of Object.entries(persistedStorage.readAll())) {
     if (!memoryCache.has(ip)) memoryCache.set(ip, info)
   }
 }
@@ -274,34 +106,51 @@ async function fetchGeo(
     const data = await ky
       .get(url, { timeout: 10000 })
       .json<Record<string, unknown>>()
-    return parseGeoResponse(provider, data)
+    const parsed = parseProviderIPInfo(provider, data)
+    return {
+      countryCode: parsed.countryCode,
+      country: parsed.country,
+      city: parsed.city,
+      asn: parsed.asn,
+      org: parsed.org,
+    }
   } catch {
     return null
   }
 }
 
-// Reactive registry of resolved geo info, keyed by IP. Triggering a lookup
-// writes here once resolved so every consumer re-renders.
+// Reactive registry of resolved geo info, keyed by IP.
 const geoState = reactive<Record<string, GeoInfo>>({})
+const promotedKeys = new Set<string>()
+
+function promoteGeo(key: string, info: GeoInfo): void {
+  if (promotedKeys.has(key)) return
+  promotedKeys.add(key)
+  queueMicrotask(() => {
+    geoState[key] = info
+  })
+}
 
 export function useGeoLookup() {
   const configStore = useConfigStore()
 
-  // Idempotent: kicks off (or reuses) a lookup for an IP. No-op when the geo
-  // toggle is off or the IP is private/reserved/empty.
+  // Idempotent: kicks off (or reuses) a lookup for an IP without tracking
+  // reactive reads on `geoState`.
   function lookup(ip: string | undefined): void {
     if (!configStore.showConnectionGeoIP) return
     if (isPrivateOrReservedIP(ip)) return
     const key = ip as string
 
-    if (geoState[key] || memoryCache.has(key)) {
-      if (!geoState[key]) geoState[key] = memoryCache.get(key) as GeoInfo
+    const cached = memoryCache.get(key)
+    if (cached) {
+      promoteGeo(key, cached)
       return
     }
 
     hydrateMemoryFromPersisted()
-    if (memoryCache.has(key)) {
-      geoState[key] = memoryCache.get(key) as GeoInfo
+    const hydratedValue = memoryCache.get(key)
+    if (hydratedValue) {
+      promoteGeo(key, hydratedValue)
       return
     }
 
@@ -316,12 +165,12 @@ export function useGeoLookup() {
     promise.then((info) => {
       if (!info) return
       memoryCache.set(key, info)
+      promotedKeys.add(key)
       geoState[key] = info
-      persistGeo(key, info)
+      persistedStorage.set(key, info)
     })
   }
 
-  // Reactive getter — undefined until resolved (or for skipped IPs).
   function get(ip: string | undefined): GeoInfo | undefined {
     if (!ip) return undefined
     return geoState[ip]
@@ -331,7 +180,6 @@ export function useGeoLookup() {
     return countryCodeToFlagEmoji(get(ip)?.countryCode)
   }
 
-  // "country · city · ASxxxx" for a tooltip, omitting missing parts.
   function tooltip(ip: string | undefined): string {
     const info = get(ip)
     if (!info) return ''

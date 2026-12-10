@@ -14,6 +14,7 @@ const LOG_CAP = 1000
 export const useKernelStore = defineStore('kernel', () => {
   const state = ref<KernelState | null>(null)
   const logs = ref<KernelLogLine[]>([])
+  const logVersion = ref(0)
   const connected = ref(false)
   let es: EventSource | null = null
 
@@ -44,13 +45,18 @@ export const useKernelStore = defineStore('kernel', () => {
     if (logs.value.length > LOG_CAP) {
       logs.value.splice(0, logs.value.length - LOG_CAP)
     }
+    logVersion.value++
   }
 
   const connectLogs = () => {
     if (es) return
     es = new EventSource(useControlApi().logsUrl())
     connected.value = true
+    es.onopen = () => {
+      connected.value = true
+    }
     es.onmessage = (ev) => {
+      connected.value = true
       let frame: unknown
       try {
         frame = JSON.parse(ev.data)
@@ -87,6 +93,7 @@ export const useKernelStore = defineStore('kernel', () => {
   return {
     state,
     logs,
+    logVersion,
     connected,
     fetchStatus,
     start,

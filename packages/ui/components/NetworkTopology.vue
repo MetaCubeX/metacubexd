@@ -697,30 +697,35 @@ function togglePause() {
   isPaused.value = !isPaused.value
 }
 
-// Watch for data changes, collapse state, and theme changes - use single combined watch
+// Watch for data changes, collapse state, and theme changes
+watch([() => hierarchyData.value, () => configStore.curTheme], () => {
+  nextTick(scheduleRender)
+})
+
+let resizeObserver: ResizeObserver | null = null
+
 watch(
-  [() => hierarchyData.value, () => configStore.curTheme],
-  () => {
-    nextTick(scheduleRender)
+  containerRef,
+  (el) => {
+    resizeObserver?.disconnect()
+    if (el && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => scheduleRender())
+      resizeObserver.observe(el)
+      nextTick(scheduleRender)
+    }
   },
-  { deep: true },
+  { immediate: true },
 )
 
-// Initial render
 onMounted(() => {
   nextTick(scheduleRender)
+})
 
-  // Handle resize with throttling
-  const resizeObserver = new ResizeObserver(() => scheduleRender())
-  if (containerRef.value) {
-    resizeObserver.observe(containerRef.value)
-  }
-
-  onUnmounted(() => {
-    resizeObserver.disconnect()
-    measureCanvas = null
-    cachedColors = null
-  })
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  measureCanvas = null
+  cachedColors = null
 })
 </script>
 

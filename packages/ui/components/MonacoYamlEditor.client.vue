@@ -27,6 +27,7 @@ const disableValidation = ref(false)
 let monaco: typeof MonacoNs | null = null
 let editor: MonacoNs.editor.IStandaloneCodeEditor | null = null
 let model: MonacoNs.editor.ITextModel | null = null
+let isUnmounted = false
 
 // daisyUI v5 emits `color-scheme: light|dark` per named theme. Read it AFTER
 // mount; fall back to the user's OS preference.
@@ -39,26 +40,37 @@ function resolveTheme(): 'vs' | 'vs-dark' {
   return preferredDark.value ? 'vs-dark' : 'vs'
 }
 
-onMounted(async () => {
-  const setup = await import('~/utils/monaco-setup')
-  monaco = setup.ensureMonacoYaml()
-
-  // Distinct per-language URI: the yaml schema only fileMatches *.yaml, so a JS
-  // model lives at a .js URI (no yaml worker / schema attached to it).
-  const isJs = props.language === 'javascript'
-  const uri = monaco.Uri.parse(
+function createLanguageModel(
+  monacoApi: typeof MonacoNs,
+  language: 'yaml' | 'javascript',
+  value: string,
+): MonacoNs.editor.ITextModel {
+  const isJs = language === 'javascript'
+  const uri = monacoApi.Uri.parse(
     isJs ? 'inmemory://profile/script.js' : 'inmemory://profile/config.yaml',
   )
-  model =
-    monaco.editor.getModel(uri) ??
-    monaco.editor.createModel(
-      props.modelValue,
-      isJs ? 'javascript' : 'yaml',
-      uri,
-    )
-  model.setValue(props.modelValue)
+  const resolvedLang = isJs
+    ? 'javascript'
+    : disableValidation.value
+      ? 'plaintext'
+      : 'yaml'
+  const existing = monacoApi.editor.getModel(uri)
+  if (existing) {
+    monacoApi.editor.setModelLanguage(existing, resolvedLang)
+    existing.setValue(value)
+    return existing
+  }
+  return monacoApi.editor.createModel(value, resolvedLang, uri)
+}
 
-  editor = monaco.editor.create(container.value!, {
+onMounted(async () => {
+  const setup = await import('~/utils/monaco-setup')
+  if (isUnmounted || !container.value) return
+  monaco = setup.ensureMonacoYaml()
+
+  model = createLanguageModel(monaco, props.language, props.modelValue)
+
+  editor = monaco.editor.create(container.value, {
     model,
     theme: resolveTheme(),
     readOnly: props.readOnly,
@@ -75,11 +87,24 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   editor?.dispose()
   model?.dispose()
   editor = null
   model = null
 })
+
+// Swap model when switching between YAML and JS profiles in-place.
+watch(
+  () => props.language,
+  (nextLanguage) => {
+    if (!monaco || !editor) return
+    const previous = model
+    model = createLanguageModel(monaco, nextLanguage, props.modelValue)
+    editor.setModel(model)
+    if (previous && previous !== model) previous.dispose()
+  },
+)
 
 // Keep external v-model changes in sync without clobbering the cursor.
 watch(

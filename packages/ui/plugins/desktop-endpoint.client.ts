@@ -1,21 +1,12 @@
 // packages/ui/plugins/desktop-endpoint.client.ts
 import { useEndpointStore } from '~/stores/endpoint'
 
-// Desktop preload bridge shape (SHARED CONTRACTS, owned by Plan 04).
-interface MetacubexdBridge {
-  isDesktop?: boolean
-  endpoint?: { url: string; secret: string }
-}
-
 const LOCAL_ID = 'local-mihomo'
 
 export default defineNuxtPlugin(() => {
-  const w =
-    typeof window !== 'undefined'
-      ? (window as unknown as { metacubexd?: MetacubexdBridge })
-      : undefined
-  const bridge = w?.metacubexd?.endpoint
-  if (!bridge?.url) return // web build / no desktop bridge => today's behaviour
+  const bridge =
+    typeof window !== 'undefined' ? window.metacubexd?.endpoint : undefined
+  if (!bridge?.url) return // Hosted Panel / no desktop bridge => today's behaviour
 
   const store = useEndpointStore()
   const existing = store.endpointList.find((e) => e.id === LOCAL_ID)

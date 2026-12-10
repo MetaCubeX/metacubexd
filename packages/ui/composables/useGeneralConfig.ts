@@ -1,4 +1,5 @@
 // packages/ui/composables/useGeneralConfig.ts
+import type { ConfigPatchInput } from '~/composables/useQueries'
 import type { Config } from '~/types'
 import { orderProxyModes } from '~/utils'
 
@@ -8,7 +9,7 @@ import { orderProxyModes } from '~/utils'
 // onSuccess exactly as the page's updateConfig did.
 export interface GeneralConfigMutation {
   mutate: (
-    vars: { key: keyof Config; value: unknown },
+    vars: ConfigPatchInput,
     options?: { onSuccess?: () => void },
   ) => unknown
 }
@@ -53,8 +54,7 @@ export function useGeneralConfig(options: UseGeneralConfigOptions) {
     if (!config) return
     form.allowLan = config['allow-lan'] || false
     form.mode = config.mode || 'rule'
-    form.unifiedDelay =
-      config['unified-delay'] ?? (config as any).UnifiedDelay ?? false
+    form.unifiedDelay = config['unified-delay'] ?? config.UnifiedDelay ?? false
     form.interfaceName = config['interface-name'] || ''
     form.mixedPort = config['mixed-port'] || 0
     form.port = config.port || 0
@@ -62,13 +62,17 @@ export function useGeneralConfig(options: UseGeneralConfigOptions) {
     form.redirPort = config['redir-port'] || 0
     form.tproxyPort = config['tproxy-port'] || 0
     modes.value = orderProxyModes(
-      config['mode-list'] ||
-        (config as any).modes || ['rule', 'global', 'direct'],
+      config['mode-list'] || config.modes || ['rule', 'global', 'direct'],
     )
   }
 
-  function save(key: keyof Config, value: unknown) {
-    options.mutation.mutate({ key, value })
+  function save<K extends keyof Config>(
+    key: K,
+    value: K extends 'tun' | 'dns'
+      ? Partial<NonNullable<Config[K]>>
+      : Config[K],
+  ) {
+    options.mutation.mutate({ key, value } as ConfigPatchInput)
   }
 
   // Running mode is the one field with a side-effect: a successful change drops

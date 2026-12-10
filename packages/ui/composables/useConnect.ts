@@ -8,6 +8,7 @@ import { randomUUID, transformEndpointURL } from '~/utils'
 // so the connect flow can never drift between the two screens.
 export function useConnect() {
   const router = useRouter()
+  const configStore = useConfigStore()
   const endpointStore = useEndpointStore()
   const runtimeConfig = useRuntimeConfig()
 
@@ -26,16 +27,16 @@ export function useConnect() {
     }
     if (
       typeof window !== 'undefined' &&
-      (window as any).__METACUBEXD_CONFIG__?.defaultBackendURL
+      window.__METACUBEXD_CONFIG__?.defaultBackendURL
     ) {
-      return (window as any).__METACUBEXD_CONFIG__.defaultBackendURL as string
+      return window.__METACUBEXD_CONFIG__.defaultBackendURL
     }
     return FALLBACK_BACKEND_URL
   })
 
   function onSuccess(id: string) {
     endpointStore.setSelectedEndpoint(id)
-    router.replace('/overview')
+    router.replace(configStore.defaultPage || '/overview')
   }
 
   // Probe a backend, then save + select it and navigate on success.
@@ -66,23 +67,28 @@ export function useConnect() {
       // user. A silent probe the user has since bypassed (focused/edited the
       // form) leaves no trace — no stray endpoint, no navigation.
       if (!shouldNavigate || shouldNavigate()) {
-        const id = randomUUID()
         const list = [...endpointStore.endpointList]
         const existing = list.find((history) => history.url === transformedURL)
+        let targetId: string
 
         if (!existing) {
+          targetId = randomUUID()
           endpointStore.setEndpointList([
-            { id, url: transformedURL, secret },
+            { id: targetId, url: transformedURL, secret },
             ...list,
           ])
         } else {
-          // Reuse the saved entry, refresh its secret + id.
-          existing.secret = secret
-          existing.id = id
-          endpointStore.setEndpointList(list)
+          // Reuse the saved entry and preserve its ID (important for managed
+          // Desktop App endpoints like `local-mihomo`) while updating secret.
+          targetId = existing.id
+          endpointStore.setEndpointList(
+            list.map((entry) =>
+              entry.id === existing.id ? { ...entry, secret } : entry,
+            ),
+          )
         }
 
-        onSuccess(id)
+        onSuccess(targetId)
       }
       return true
     } finally {

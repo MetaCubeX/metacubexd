@@ -9,28 +9,23 @@ import {
   IconActivity,
   IconArrowUp,
   IconBrandSpeedtest,
-  IconChevronRight,
   IconChevronsDown,
   IconChevronsUp,
   IconEdit,
   IconGlobe,
-  IconPinnedOff,
   IconReload,
   IconSearch,
   IconSettings,
-  IconTarget,
-  IconWand,
   IconX,
 } from '@tabler/icons-vue'
-import byteSize from 'byte-size'
 import Button from '~/components/Button.vue'
 import ConnectivityBoard from '~/components/ConnectivityBoard.vue'
-import ProxyGroupIcon from '~/components/ProxyGroupIcon.vue'
-import ProxyNodeCard from '~/components/ProxyNodeCard.vue'
-import ProxyNodeListItem from '~/components/ProxyNodeListItem.vue'
-import ProxyNodePreview from '~/components/ProxyNodePreview.vue'
-import ProxyNodeTableRow from '~/components/ProxyNodeTableRow.vue'
-import SubscriptionInfo from '~/components/SubscriptionInfo.vue'
+import ProviderProxyNodes from '~/components/proxies/ProviderProxyNodes.vue'
+import ProxyGroupActions from '~/components/proxies/ProxyGroupActions.vue'
+import ProxyGroupSearch from '~/components/proxies/ProxyGroupSearch.vue'
+import ProxyGroupTitle from '~/components/proxies/ProxyGroupTitle.vue'
+import ProxyNodes from '~/components/proxies/ProxyNodes.vue'
+import ProxyProviderTitle from '~/components/proxies/ProxyProviderTitle.vue'
 import { useBatchLatencyTest } from '~/composables/useBatchLatencyTest'
 import {
   MOBILE_NAV_RESELECT_EVENT,
@@ -40,17 +35,14 @@ import {
 import {
   filterProxiesByAvailability,
   filterProxiesByName,
-  formatProxyType,
-  formatTimeFromNow,
   sortProxiesByOrderingType,
 } from '~/utils'
 import { findRecommendedNode } from '~/utils/nodeScoring'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 useHead({ title: computed(() => t('proxies')) })
 const proxiesStore = useProxiesStore()
-const connectionsStore = useConnectionsStore()
 const configStore = useConfigStore()
 const nodeRecommendationStore = useNodeRecommendationStore()
 const { hasFeature } = useControlInfo()
@@ -72,11 +64,6 @@ const proxyMasterDetail = ref<{
   scrollToTop: (behavior?: ScrollBehavior) => void
 }>()
 
-// Progressive rendering: only mount a window of nodes per group, growing as the
-// user scrolls near the bottom. Avoids mounting hundreds of cards in one frame
-// when a large group is expanded (the main cause of jank with many nodes).
-const PROXIES_INITIAL_RENDER_COUNT = 50
-const PROXIES_RENDER_STEP = 50
 const SCROLL_TO_TOP_THRESHOLD = 300
 const proxiesScrollEl = ref<HTMLElement | null>(null)
 const providersScrollEl = ref<HTMLElement | null>(null)
@@ -170,8 +157,6 @@ watch([activeTab, () => configStore.proxiesDisplayMode], () => {
   showScrollToTop.value = false
 })
 
-const formatBytes = (bytes: number) => byteSize(bytes).toString()
-
 // Get recommended node for a proxy group
 const getRecommendedNode = (proxyGroup: ProxyType) => {
   const nodeNames = proxyGroup.all ?? []
@@ -261,6 +246,7 @@ function getSortedProxyNames(proxyGroup: ProxyType) {
     latencyQualityMap: configStore.latencyQualityMap,
     urlForLatencyTest: configStore.urlForLatencyTest,
     performanceData: nodeRecommendationStore.performanceData,
+    scoringWeights: nodeRecommendationStore.scoringWeights,
   })
 
   const available = filterProxiesByAvailability({
@@ -288,6 +274,7 @@ function getProviderProxyNames(
     latencyQualityMap: configStore.latencyQualityMap,
     urlForLatencyTest: configStore.urlForLatencyTest,
     performanceData: nodeRecommendationStore.performanceData,
+    scoringWeights: nodeRecommendationStore.scoringWeights,
   })
 
   return filterProxiesByName(sorted, configStore.proxiesGroupNameFilter)
@@ -351,661 +338,11 @@ watch(
   ),
 )
 
-// Per-group search box, rendered beside the title actions so it stays visible
-// while the group is collapsed. Uses the same global-filter-aware list the
-// group renders so the empty state matches what is actually visible.
-const ProxyGroupSearch = defineComponent({
-  props: {
-    proxyGroup: { type: Object as () => ProxyType, required: true },
-  },
-  setup(props) {
-    const isExpanded = ref(false)
-    const inputRef = ref<HTMLInputElement | null>(null)
-    const query = computed({
-      get: () =>
-        configStore.proxyGroupSearchQueries[props.proxyGroup.name] ?? '',
-      set: (value: string) => {
-        configStore.proxyGroupSearchQueries[props.proxyGroup.name] = value
-      },
-    })
-    const showInput = computed(() => isExpanded.value || query.value.length > 0)
-
-    const hasNoMatch = computed(
-      () =>
-        query.value.trim().length > 0 &&
-        (filteredNamesByGroup.value[props.proxyGroup.name] ?? []).length === 0,
-    )
-
-    return () =>
-      h(
-        'div',
-        {
-          class: showInput.value
-            ? 'flex w-24 max-w-full min-w-0 flex-col gap-1.5 select-text sm:w-32 lg:w-40'
-            : 'flex shrink-0',
-          // The title row owns collapse; keep every interaction with the
-          // search control out of that click handler.
-          onClick: (event: MouseEvent) => event.stopPropagation(),
-          onFocusout: (event: FocusEvent) => {
-            // Removing the search button to reveal the input can itself fire
-            // focusout. Only collapse when the input actually loses focus.
-            if (
-              event.target === inputRef.value &&
-              !(event.currentTarget as HTMLElement).contains(
-                event.relatedTarget as Node | null,
-              )
-            ) {
-              isExpanded.value = false
-            }
-          },
-        },
-        showInput.value
-          ? [
-              h(
-                'div',
-                {
-                  class:
-                    'flex h-9 items-center gap-2 rounded-lg border border-base-content/10 bg-base-100/60 px-2.5 transition-colors duration-200 focus-within:border-primary/40',
-                },
-                [
-                  h(IconSearch, { size: 14, class: 'shrink-0 opacity-50' }),
-                  h('input', {
-                    ref: inputRef,
-                    value: query.value,
-                    type: 'text',
-                    inputmode: 'search',
-                    role: 'searchbox',
-                    class:
-                      'min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-50',
-                    placeholder: t('filterNodesByName'),
-                    'aria-label': `${t('filterNodesByName')}: ${props.proxyGroup.name}`,
-                    'data-testid': 'proxy-group-search',
-                    'data-proxy-group': props.proxyGroup.name,
-                    onInput: (event: Event) => {
-                      query.value = (event.target as HTMLInputElement).value
-                    },
-                  }),
-                  query.value.length > 0 &&
-                    h(
-                      Button,
-                      {
-                        class:
-                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-base-content/45 transition-colors duration-200 hover:bg-base-content/10 hover:text-base-content',
-                        title: t('clear'),
-                        'aria-label': t('clear'),
-                        'data-testid': 'proxy-group-search-clear',
-                        'data-proxy-group': props.proxyGroup.name,
-                        onClick: () => {
-                          query.value = ''
-                          isExpanded.value = false
-                        },
-                      },
-                      { default: () => h(IconX, { size: 14 }) },
-                    ),
-                ],
-              ),
-              hasNoMatch.value &&
-                h(
-                  'p',
-                  {
-                    class: 'px-0.5 text-xs leading-4 text-base-content/45',
-                    role: 'status',
-                    'data-testid': 'proxy-group-search-empty',
-                    'data-proxy-group': props.proxyGroup.name,
-                  },
-                  // Reuse an existing localized key; a dedicated "no matching
-                  // nodes" string still needs locale parity before it can be added.
-                  t('noData'),
-                ),
-            ]
-          : [
-              h(
-                Button,
-                {
-                  class:
-                    'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-base-content/8 bg-base-content/6 text-base-content/60 transition-all duration-200 hover:border-primary/30 hover:bg-primary/15 hover:text-primary',
-                  title: t('filterNodesByName'),
-                  'aria-label': `${t('filterNodesByName')}: ${props.proxyGroup.name}`,
-                  'data-testid': 'proxy-group-search-toggle',
-                  'data-proxy-group': props.proxyGroup.name,
-                  onClick: async () => {
-                    isExpanded.value = true
-                    await nextTick()
-                    inputRef.value?.focus()
-                  },
-                },
-                { default: () => h(IconSearch, { size: 18 }) },
-              ),
-            ],
-      )
-  },
-})
-
-// Group actions (switch to recommended, unfix, latency test), shared by the
-// group title and the master-detail header.
-const ProxyGroupActions = defineComponent({
-  props: {
-    proxyGroup: { type: Object as () => ProxyType, required: true },
-  },
-  setup(props) {
-    const recommendedNode = computed(() => getRecommendedNode(props.proxyGroup))
-    const hasRecommendation = computed(
-      () =>
-        recommendedNode.value !== null &&
-        recommendedNode.value !== props.proxyGroup.now,
-    )
-
-    return () => [
-      // Switch to Recommended button
-      hasRecommendation.value &&
-        h(
-          Button,
-          {
-            class:
-              'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
-            title:
-              t(
-                'recommendation.switchToRecommended',
-                'Switch to Recommended: ',
-              ) + recommendedNode.value,
-            onClick: (e: MouseEvent) => {
-              e.stopPropagation()
-              switchToRecommended(props.proxyGroup)
-            },
-          },
-          {
-            default: () => h(IconWand, { size: 18 }),
-          },
-        ),
-      // Unfix button — only shown when this automatic group has a manual
-      // pin (mihomo reports it via `fixed`). Clicking restores auto-select.
-      !!props.proxyGroup.fixed &&
-        h(
-          Button,
-          {
-            class:
-              'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-warning/10 border border-warning/20 text-warning transition-all duration-200 hover:bg-warning/20 hover:border-warning/40 hover:-translate-y-px hover:shadow-lg hover:shadow-warning/15 active:translate-y-0',
-            title: t('unfixProxy'),
-            onClick: (e: MouseEvent) => {
-              e.stopPropagation()
-              proxiesStore.unfixProxyInGroup(props.proxyGroup.name)
-            },
-          },
-          {
-            default: () => h(IconPinnedOff, { size: 18 }),
-          },
-        ),
-      h(
-        Button,
-        {
-          class:
-            'flex shrink-0 items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:bg-success/15 disabled:border-success/30 disabled:cursor-not-allowed disabled:opacity-100',
-          'data-testid': 'proxy-group-latency-test',
-          'data-proxy-group': props.proxyGroup.name,
-          disabled:
-            proxiesStore.proxyGroupLatencyTestingMap[props.proxyGroup.name],
-          onClick: async (e: MouseEvent) => {
-            e.stopPropagation()
-            await proxiesStore.proxyGroupLatencyTest(props.proxyGroup.name)
-            autoSwitchAfterTest([props.proxyGroup])
-          },
-        },
-        {
-          default: () =>
-            h(IconBrandSpeedtest, {
-              size: 18,
-              class: {
-                'animate-pulse text-success':
-                  proxiesStore.proxyGroupLatencyTestingMap[
-                    props.proxyGroup.name
-                  ],
-              },
-            }),
-        },
-      ),
-    ]
-  },
-})
-
-// ProxyGroupTitle component
-const ProxyGroupTitle = defineComponent({
-  props: {
-    proxyGroup: { type: Object as () => ProxyType, required: true },
-    sortedProxyNames: { type: Array as () => string[], required: true },
-  },
-  setup(props) {
-    const totalProxyCount = computed(() => props.proxyGroup.all?.length ?? 0)
-    const aliveProxyCount = computed(
-      () => proxiesStore.aliveNodeNames(props.proxyGroup.all ?? []).length,
-    )
-    const hasVisibleCurrentProxy = computed(
-      () =>
-        !!props.proxyGroup.now &&
-        props.sortedProxyNames.includes(props.proxyGroup.now),
-    )
-
-    return () =>
-      h('div', { class: 'flex flex-col gap-3 flex-1 min-w-0' }, [
-        h(
-          'div',
-          {
-            class: 'flex min-w-0 w-full items-center justify-between gap-2',
-          },
-          [
-            h(
-              'div',
-              {
-                class:
-                  'flex min-w-0 flex-1 basis-0 flex-wrap items-center gap-2',
-              },
-              [
-                h(ProxyGroupIcon, { icon: props.proxyGroup.icon }),
-                h(
-                  'span',
-                  {
-                    class:
-                      'text-lg font-semibold tracking-tight line-clamp-1 break-all text-base-content',
-                  },
-                  props.proxyGroup.name,
-                ),
-                h(
-                  'div',
-                  {
-                    class:
-                      'badge badge-sm text-[0.7rem] font-semibold px-2 py-1 rounded-md bg-primary/12 text-primary border border-primary/20',
-                  },
-                  `${aliveProxyCount.value} / ${totalProxyCount.value}`,
-                ),
-              ],
-            ),
-            h(
-              'div',
-              {
-                class:
-                  'flex min-w-0 flex-[2] basis-0 flex-wrap items-start justify-end gap-1.5',
-              },
-              [
-                h(ProxyGroupSearch, { proxyGroup: props.proxyGroup }),
-                // Desktop quick navigation to the selected node in this group.
-                h(
-                  Button,
-                  {
-                    class:
-                      'hidden shrink-0 sm:flex items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40',
-                    disabled: !hasVisibleCurrentProxy.value,
-                    title: t('jumpToCurrent'),
-                    'aria-label': `${t('jumpToCurrent')}: ${props.proxyGroup.name}`,
-                    'data-testid': 'jump-to-current',
-                    'data-proxy-group': props.proxyGroup.name,
-                    onClick: (e: MouseEvent) => {
-                      e.stopPropagation()
-                      scrollToSelectedProxy(props.proxyGroup)
-                    },
-                  },
-                  {
-                    default: () => h(IconTarget, { size: 18 }),
-                  },
-                ),
-                h(ProxyGroupActions, { proxyGroup: props.proxyGroup }),
-              ],
-            ),
-          ],
-        ),
-        h('div', { class: 'flex flex-col gap-2.5 pt-1' }, [
-          h(
-            'div',
-            {
-              class:
-                'badge badge-primary badge-sm inline-flex max-w-full items-center gap-1',
-            },
-            [
-              h(
-                'span',
-                { class: 'shrink-0 font-bold' },
-                formatProxyType(props.proxyGroup.type, t),
-              ),
-              props.proxyGroup.now?.length > 0 && [
-                h(IconChevronRight, { size: 18, class: 'shrink-0' }),
-                h('span', { class: 'min-w-0 truncate' }, props.proxyGroup.now),
-              ],
-            ],
-          ),
-          h(
-            'div',
-            { class: 'badge badge-secondary badge-sm' },
-            `${formatBytes(connectionsStore.speedGroupByName[props.proxyGroup.name] || 0)}/s`,
-          ),
-        ]),
-        !proxiesStore.collapsedMap[props.proxyGroup.name] &&
-          h(ProxyNodePreview, {
-            proxyNameList: props.sortedProxyNames,
-            now: props.proxyGroup.now,
-            testUrl: props.proxyGroup.testUrl || null,
-            onSelect: (name: string) =>
-              proxiesStore.selectProxyInGroup(props.proxyGroup, name),
-          }),
-      ])
-  },
-})
-
-// Pick the per-group node component for the current display mode (card is the
-// default). Master-detail is not a per-group renderer — it bypasses Collapse and
-// gets its own page-level branch in the template (see isMasterMode below).
-function nodeComponentFor(mode: string) {
-  if (mode === PROXIES_DISPLAY_MODE.LIST) return ProxyNodeListItem
-  if (mode === PROXIES_DISPLAY_MODE.TABLE) return ProxyNodeTableRow
-  return ProxyNodeCard
-}
-
 // Master-detail is a page-level layout (Proxies tab only), not a per-group
 // node renderer, so it gets its own branch in the template.
 const isMasterMode = computed(
   () => configStore.proxiesDisplayMode === PROXIES_DISPLAY_MODE.MASTER,
 )
-
-// ProxyNodes component
-const ProxyNodes = defineComponent({
-  props: {
-    proxyGroup: { type: Object as () => ProxyType, required: true },
-    sortedProxyNames: { type: Array as () => string[], required: true },
-    searchQuery: { type: String, default: '' },
-  },
-  setup(props, { expose }) {
-    const recommendedNode = computed(() => getRecommendedNode(props.proxyGroup))
-    const renderCount = ref(PROXIES_INITIAL_RENDER_COUNT)
-    const loadMoreSentinel = ref<HTMLElement | null>(null)
-
-    // Grow the render window so `proxyName` is mounted. Jump-to-current calls
-    // this because a query change deliberately restarts the window and may
-    // leave the selected node outside of it.
-    function revealProxy(proxyName: string) {
-      const index = props.sortedProxyNames.indexOf(proxyName)
-      if (index < 0 || index < renderCount.value) return
-      renderCount.value = Math.min(
-        props.sortedProxyNames.length,
-        index + PROXIES_RENDER_STEP,
-      )
-    }
-
-    expose({ revealProxy })
-
-    // A new search query replaces the rendered list: restart the progressive
-    // window so typing or clearing a search never mounts hundreds of nodes in
-    // one frame (jump-to-current grows it again on demand). Otherwise keep the
-    // currently selected node within the rendered window, otherwise it could
-    // be hidden below the fold after expanding the group.
-    watch(
-      () =>
-        [
-          props.sortedProxyNames,
-          props.proxyGroup.now,
-          props.searchQuery,
-        ] as const,
-      ([names, now, query], previous) => {
-        if (previous && previous[2] !== query) {
-          renderCount.value = PROXIES_INITIAL_RENDER_COUNT
-          return
-        }
-        const index = names.indexOf(now)
-        if (index >= renderCount.value) {
-          renderCount.value = index + PROXIES_RENDER_STEP
-        }
-      },
-      { immediate: true },
-    )
-
-    useIntersectionObserver(
-      loadMoreSentinel,
-      (entries) => {
-        if (
-          entries[0]?.isIntersecting &&
-          renderCount.value < props.sortedProxyNames.length
-        ) {
-          renderCount.value = Math.min(
-            renderCount.value + PROXIES_RENDER_STEP,
-            props.sortedProxyNames.length,
-          )
-        }
-      },
-      { root: proxiesScrollEl, rootMargin: '600px' },
-    )
-
-    return () => {
-      const names = props.sortedProxyNames
-      const Comp = nodeComponentFor(configStore.proxiesDisplayMode)
-      // isRecommended/groupName are card-only props. ListItem/Chip/TableRow don't
-      // declare them, and Vue turns undeclared props into fallthrough DOM
-      // attributes — so only pass them to the card to keep other rows' markup clean.
-      const isCard = Comp === ProxyNodeCard
-      const children = names.slice(0, renderCount.value).map((proxyName) =>
-        h(Comp, {
-          key: proxyName,
-          proxyName,
-          testUrl: props.proxyGroup.testUrl || null,
-          timeout: props.proxyGroup.timeout ?? null,
-          isSelected: props.proxyGroup.now === proxyName,
-          'data-proxy-group': props.proxyGroup.name,
-          'data-selected': props.proxyGroup.now === proxyName,
-          ...(isCard
-            ? {
-                isRecommended: recommendedNode.value === proxyName,
-                groupName: props.proxyGroup.name,
-              }
-            : {}),
-          onClick: () =>
-            proxiesStore.selectProxyInGroup(props.proxyGroup, proxyName),
-        }),
-      )
-
-      if (renderCount.value < names.length) {
-        children.push(
-          h('div', {
-            ref: loadMoreSentinel,
-            key: '__load_more__',
-            'aria-hidden': 'true',
-            class: 'h-px w-full',
-            style: { gridColumn: '1 / -1' },
-          }),
-        )
-      }
-
-      return children
-    }
-  },
-})
-
-// ProxyProviderTitle component
-const ProxyProviderTitle = defineComponent({
-  props: {
-    provider: {
-      type: Object as () => ProxyProvider & {
-        proxies: ProxyNodeWithProvider[]
-      },
-      required: true,
-    },
-    sortedProxyNames: { type: Array as () => string[], required: true },
-  },
-  setup(props) {
-    return () =>
-      h('div', { class: 'flex flex-col gap-3 flex-1 min-w-0' }, [
-        h(
-          'div',
-          {
-            class: 'flex items-center justify-between gap-2 w-full flex-nowrap',
-          },
-          [
-            h(
-              'div',
-              { class: 'flex flex-wrap items-center gap-2 flex-1 min-w-0' },
-              [
-                h(
-                  'span',
-                  {
-                    class:
-                      'text-lg font-semibold tracking-tight line-clamp-1 break-all text-base-content',
-                  },
-                  props.provider.name,
-                ),
-                h(
-                  'div',
-                  {
-                    class:
-                      'badge badge-sm text-[0.7rem] font-semibold px-2 py-1 rounded-md bg-primary/12 text-primary border border-primary/20',
-                  },
-                  props.provider.proxies.length,
-                ),
-                h(
-                  'div',
-                  {
-                    class:
-                      'badge badge-sm text-[0.7rem] font-semibold px-2 py-1 rounded-md bg-primary/12 text-primary border border-primary/20',
-                  },
-                  props.provider.vehicleType,
-                ),
-              ],
-            ),
-            h('div', { class: 'flex items-center gap-1.5 shrink-0' }, [
-              h(
-                Button,
-                {
-                  class:
-                    'flex items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:bg-success/15 disabled:border-success/30 disabled:cursor-not-allowed disabled:opacity-100',
-                  disabled: proxiesStore.updatingMap[props.provider.name],
-                  onClick: (e: MouseEvent) => {
-                    e.stopPropagation()
-                    proxiesStore.updateProviderByProviderName(
-                      props.provider.name,
-                    )
-                  },
-                },
-                {
-                  default: () =>
-                    h(IconReload, {
-                      size: 18,
-                      class: {
-                        'animate-spin text-success':
-                          proxiesStore.updatingMap[props.provider.name],
-                      },
-                    }),
-                },
-              ),
-              h(
-                Button,
-                {
-                  class:
-                    'flex items-center justify-center w-9 h-9 rounded-lg bg-base-content/6 border border-base-content/8 text-base-content/60 transition-all duration-200 hover:bg-primary/15 hover:border-primary/30 hover:text-primary hover:-translate-y-px hover:shadow-lg hover:shadow-primary/15 active:translate-y-0 disabled:bg-success/15 disabled:border-success/30 disabled:cursor-not-allowed disabled:opacity-100',
-                  disabled:
-                    proxiesStore.proxyProviderLatencyTestingMap[
-                      props.provider.name
-                    ],
-                  onClick: (e: MouseEvent) => {
-                    e.stopPropagation()
-                    proxiesStore.proxyProviderLatencyTest(props.provider.name)
-                  },
-                },
-                {
-                  default: () =>
-                    h(IconBrandSpeedtest, {
-                      size: 18,
-                      class: {
-                        'animate-pulse text-success':
-                          proxiesStore.proxyProviderLatencyTestingMap[
-                            props.provider.name
-                          ],
-                      },
-                    }),
-                },
-              ),
-            ]),
-          ],
-        ),
-        h(SubscriptionInfo, {
-          subscriptionInfo: props.provider.subscriptionInfo,
-        }),
-        h('div', { class: 'flex flex-col gap-2.5 pt-1' }, [
-          h(
-            'div',
-            {
-              class:
-                'inline-flex items-center gap-1.5 text-xs font-medium text-base-content/45 px-2.5 py-1 bg-base-content/5 rounded-full w-fit',
-            },
-            `${t('updated')} ${formatTimeFromNow(props.provider.updatedAt, locale.value)}`,
-          ),
-          !proxiesStore.collapsedMap[props.provider.name] &&
-            h(ProxyNodePreview, {
-              proxyNameList: props.sortedProxyNames,
-              testUrl: props.provider.testUrl,
-            }),
-        ]),
-      ])
-  },
-})
-
-// ProviderProxyNodes component
-const ProviderProxyNodes = defineComponent({
-  props: {
-    provider: {
-      type: Object as () => ProxyProvider & {
-        proxies: ProxyNodeWithProvider[]
-      },
-      required: true,
-    },
-    sortedProxyNames: { type: Array as () => string[], required: true },
-  },
-  setup(props) {
-    const renderCount = ref(PROXIES_INITIAL_RENDER_COUNT)
-    const loadMoreSentinel = ref<HTMLElement | null>(null)
-
-    useIntersectionObserver(
-      loadMoreSentinel,
-      (entries) => {
-        if (
-          entries[0]?.isIntersecting &&
-          renderCount.value < props.sortedProxyNames.length
-        ) {
-          renderCount.value = Math.min(
-            renderCount.value + PROXIES_RENDER_STEP,
-            props.sortedProxyNames.length,
-          )
-        }
-      },
-      { root: providersScrollEl, rootMargin: '600px' },
-    )
-
-    return () => {
-      const names = props.sortedProxyNames
-      // Provider tab does not support master-detail; degrade master → list.
-      const providerMode =
-        configStore.proxiesDisplayMode === PROXIES_DISPLAY_MODE.MASTER
-          ? PROXIES_DISPLAY_MODE.LIST
-          : configStore.proxiesDisplayMode
-      const Comp = nodeComponentFor(providerMode)
-      const children = names.slice(0, renderCount.value).map((proxyName) =>
-        h(Comp, {
-          key: proxyName,
-          proxyName,
-          testUrl: props.provider.testUrl,
-          timeout: props.provider.timeout ?? null,
-          providerName: props.provider.name,
-        }),
-      )
-
-      if (renderCount.value < names.length) {
-        children.push(
-          h('div', {
-            ref: loadMoreSentinel,
-            key: '__load_more__',
-            'aria-hidden': 'true',
-            class: 'h-px w-full',
-            style: { gridColumn: '1 / -1' },
-          }),
-        )
-      }
-
-      return children
-    }
-  },
-})
 </script>
 
 <template>
@@ -1220,8 +557,16 @@ const ProviderProxyNodes = defineComponent({
           @scroll="updateScrollToTopVisibility"
         >
           <template #actions="{ group }">
-            <ProxyGroupSearch :proxy-group="group" />
-            <ProxyGroupActions :proxy-group="group" />
+            <ProxyGroupSearch
+              :proxy-group="group"
+              :filtered-count="(filteredNamesByGroup[group.name] || []).length"
+            />
+            <ProxyGroupActions
+              :proxy-group="group"
+              :recommended-node="getRecommendedNode(group)"
+              @switch-to-recommended="switchToRecommended"
+              @tested="(g) => autoSwitchAfterTest([g])"
+            />
           </template>
         </ProxyMasterDetail>
         <ProxiesRenderWrapper v-else ref="proxyGroupsWrapper">
@@ -1244,6 +589,10 @@ const ProviderProxyNodes = defineComponent({
                   :sorted-proxy-names="
                     filteredNamesByGroup[proxyGroup.name] || []
                   "
+                  :recommended-node="getRecommendedNode(proxyGroup)"
+                  @jump-to-current="scrollToSelectedProxy"
+                  @switch-to-recommended="switchToRecommended"
+                  @tested="(g) => autoSwitchAfterTest([g])"
                 />
               </template>
               <ProxyNodes
@@ -1255,6 +604,8 @@ const ProviderProxyNodes = defineComponent({
                 :search-query="
                   configStore.proxyGroupSearchQueries[proxyGroup.name] || ''
                 "
+                :recommended-node="getRecommendedNode(proxyGroup)"
+                :scroll-root="proxiesScrollEl"
               />
             </Collapse>
           </template>
@@ -1278,6 +629,10 @@ const ProviderProxyNodes = defineComponent({
                   :sorted-proxy-names="
                     filteredNamesByGroup[proxyGroup.name] || []
                   "
+                  :recommended-node="getRecommendedNode(proxyGroup)"
+                  @jump-to-current="scrollToSelectedProxy"
+                  @switch-to-recommended="switchToRecommended"
+                  @tested="(g) => autoSwitchAfterTest([g])"
                 />
               </template>
               <ProxyNodes
@@ -1289,6 +644,8 @@ const ProviderProxyNodes = defineComponent({
                 :search-query="
                   configStore.proxyGroupSearchQueries[proxyGroup.name] || ''
                 "
+                :recommended-node="getRecommendedNode(proxyGroup)"
+                :scroll-root="proxiesScrollEl"
               />
             </Collapse>
           </template>
@@ -1310,6 +667,10 @@ const ProviderProxyNodes = defineComponent({
                   :sorted-proxy-names="
                     filteredNamesByGroup[proxyGroup.name] || []
                   "
+                  :recommended-node="getRecommendedNode(proxyGroup)"
+                  @jump-to-current="scrollToSelectedProxy"
+                  @switch-to-recommended="switchToRecommended"
+                  @tested="(g) => autoSwitchAfterTest([g])"
                 />
               </template>
               <ProxyNodes
@@ -1321,6 +682,8 @@ const ProviderProxyNodes = defineComponent({
                 :search-query="
                   configStore.proxyGroupSearchQueries[proxyGroup.name] || ''
                 "
+                :recommended-node="getRecommendedNode(proxyGroup)"
+                :scroll-root="proxiesScrollEl"
               />
             </Collapse>
           </template>
@@ -1380,6 +743,7 @@ const ProviderProxyNodes = defineComponent({
             <ProviderProxyNodes
               :provider="provider"
               :sorted-proxy-names="sortedNamesByProvider[provider.name] || []"
+              :scroll-root="providersScrollEl"
             />
           </Collapse>
         </template>
@@ -1406,6 +770,7 @@ const ProviderProxyNodes = defineComponent({
             <ProviderProxyNodes
               :provider="provider"
               :sorted-proxy-names="sortedNamesByProvider[provider.name] || []"
+              :scroll-root="providersScrollEl"
             />
           </Collapse>
         </template>
@@ -1430,6 +795,7 @@ const ProviderProxyNodes = defineComponent({
             <ProviderProxyNodes
               :provider="provider"
               :sorted-proxy-names="sortedNamesByProvider[provider.name] || []"
+              :scroll-root="providersScrollEl"
             />
           </Collapse>
         </template>

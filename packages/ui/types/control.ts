@@ -72,18 +72,8 @@ export interface ProfileEditorSnapshot {
   composedYaml: string
   schemaVersion: string
   composition: ProfileMeta[]
-  diagnostics: Array<{
-    path: Array<string | number>
-    code: string
-    message: string
-    severity: 'error' | 'warning'
-  }>
-  conflicts: Array<{
-    operation: import('@metacubexd/config-editor').ConfigPatchOperation
-    path: Array<string | number>
-    reason: 'changed' | 'missing' | 'duplicate' | 'invalid-target'
-    current?: unknown
-  }>
+  diagnostics: import('@metacubexd/config-editor').ConfigDiagnostic[]
+  conflicts: import('@metacubexd/config-editor').ConfigPatchConflict[]
 }
 
 export interface ProfileEditorPreview extends ProfileEditorSnapshot {

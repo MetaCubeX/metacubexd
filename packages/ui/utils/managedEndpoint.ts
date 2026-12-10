@@ -39,11 +39,7 @@ export function createManagedEndpointCheck(
 
   return async (endpoint: Connection): Promise<boolean> => {
     if (typeof window === 'undefined') return false
-    const bridge = (
-      window as unknown as {
-        metacubexd?: { isDesktop?: boolean; endpoint?: Connection }
-      }
-    ).metacubexd
+    const bridge = window.metacubexd
     if (bridge?.isDesktop || bridge?.endpoint) {
       return !!bridge.endpoint && matchesEndpoint(endpoint, bridge.endpoint)
     }

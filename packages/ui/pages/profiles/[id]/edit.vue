@@ -40,9 +40,12 @@ import {
 } from '~/utils/configSchema'
 import { controlErrorMessage } from '~/utils/controlError'
 import {
+  BOOLEAN_ROUTING_FIELDS,
+  isSensitiveRoutingField,
+  NUMBER_ROUTING_FIELDS,
   PROXY_GROUP_TYPES,
-  PROXY_PROTOCOL_FIELDS,
   PROXY_TYPES,
+  routingResourceFields,
 } from '~/utils/routingResources'
 
 type ResourceKind = 'proxy' | 'provider' | 'group' | 'rule-provider'
@@ -62,7 +65,7 @@ const MonacoYamlEditor = defineAsyncComponent(
   () => import('~/components/MonacoYamlEditor.client.vue'),
 )
 
-const snapshot = ref<ProfileEditorSnapshot | null>(null)
+const snapshot = shallowRef<ProfileEditorSnapshot | null>(null)
 const preview = ref<ProfileEditorPreview | null>(null)
 const loading = ref(true)
 const applying = ref(false)
@@ -156,19 +159,25 @@ const activeApplyLabel = computed(() =>
 )
 const sectionSchema = computed(() => configSectionSchema(editingSection.value))
 const commonResourceFields = computed(() => {
-  if (resourceKind.value === 'group') return ['name', 'type', 'url', 'interval']
   if (
     resourceKind.value === 'provider' ||
     resourceKind.value === 'rule-provider'
-  )
+  ) {
     return ['type', 'url', 'path', 'interval', 'filter', 'exclude-filter']
-  return [
-    'name',
-    'type',
-    'server',
-    'port',
-    ...(PROXY_PROTOCOL_FIELDS[String(resourceDraft.value.type)] ?? []),
-  ]
+  }
+  return routingResourceFields(
+    resourceKind.value,
+    String(resourceDraft.value.type ?? ''),
+  )
+})
+
+const resourceManagedFieldSet = computed(() => {
+  const fields = new Set(commonResourceFields.value)
+  if (resourceKind.value === 'group') {
+    fields.add('proxies')
+    fields.add('use')
+  }
+  return fields
 })
 
 function clone<T>(value: T): T {
@@ -210,13 +219,24 @@ watch(
   { immediate: true },
 )
 
+let yamlValidateTimer: ReturnType<typeof setTimeout> | null = null
 watch(yamlText, (source) => {
   if (mode.value !== 'yaml') return
-  try {
-    openDocument(source)
-    yamlError.value = ''
-  } catch (error) {
-    yamlError.value = error instanceof Error ? error.message : String(error)
+  if (yamlValidateTimer) clearTimeout(yamlValidateTimer)
+  yamlValidateTimer = setTimeout(() => {
+    yamlValidateTimer = null
+    try {
+      openDocument(source)
+      yamlError.value = ''
+    } catch (error) {
+      yamlError.value = error instanceof Error ? error.message : String(error)
+    }
+  }, 200)
+})
+onUnmounted(() => {
+  if (yamlValidateTimer) {
+    clearTimeout(yamlValidateTimer)
+    yamlValidateTimer = null
   }
 })
 
@@ -295,7 +315,13 @@ function openResource(
   resourceOriginalName.value = name
   resourceName.value = name
   resourceDraft.value = clone(value)
-  resourceJson.value = JSON.stringify(value, null, 2)
+  // Keep only non-form fields in Advanced JSON so form inputs and raw JSON do
+  // not silently overwrite each other.
+  const managed = resourceManagedFieldSet.value
+  const extra = Object.fromEntries(
+    Object.entries(value).filter(([key]) => !managed.has(key)),
+  )
+  resourceJson.value = JSON.stringify(extra, null, 2)
   resourceError.value = ''
   resourceModal.value?.open()
 }
@@ -318,7 +344,11 @@ function addResource(kind: ResourceKind) {
 function saveResource() {
   let advanced: LooseObject
   try {
-    advanced = JSON.parse(resourceJson.value) as LooseObject
+    const parsed: unknown = JSON.parse(resourceJson.value || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Advanced JSON must be an object')
+    }
+    advanced = parsed as LooseObject
   } catch (error) {
     resourceError.value = error instanceof Error ? error.message : String(error)
     return
@@ -326,9 +356,20 @@ function saveResource() {
   const value = { ...advanced }
   for (const field of commonResourceFields.value) {
     const fieldValue = resourceDraft.value[field]
-    if (fieldValue === '' && !['name', 'type'].includes(field))
+    if (fieldValue === '' && !['name', 'type'].includes(field)) {
       delete value[field]
-    else if (fieldValue !== undefined) value[field] = clone(fieldValue)
+    } else if (fieldValue !== undefined) {
+      if (NUMBER_ROUTING_FIELDS.has(field)) {
+        const numeric = Number(fieldValue)
+        if (!Number.isFinite(numeric)) {
+          resourceError.value = `${field} must be a valid number`
+          return
+        }
+        value[field] = numeric
+      } else {
+        value[field] = clone(fieldValue)
+      }
+    }
   }
   if (resourceKind.value === 'group') {
     value.proxies = clone(resourceDraft.value.proxies ?? [])
@@ -552,7 +593,7 @@ function clearConflict(index: number) {
   if (!snapshot.value) return
   const conflicts = snapshot.value.conflicts.slice()
   conflicts.splice(index, 1)
-  snapshot.value.conflicts = conflicts
+  snapshot.value = { ...snapshot.value, conflicts }
   resolutionDirty.value = true
 }
 
@@ -697,7 +738,7 @@ if (import.meta.client) {
           <div class="mt-2 flex flex-wrap gap-2">
             <Button
               class="btn-warning btn-xs"
-              @click="keepLocal(conflict as any, index)"
+              @click="keepLocal(conflict, index)"
               >{{ t('visualEditorKeepLocal') }}</Button
             >
             <Button class="btn-ghost btn-xs" @click="acceptUpstream(index)">{{
@@ -1105,25 +1146,21 @@ if (import.meta.client) {
               </option>
             </select>
             <input
-              v-else-if="
-                ['tls', 'udp', 'skip-cert-verify', 'udp-over-tcp'].includes(
-                  field,
-                )
-              "
+              v-else-if="BOOLEAN_ROUTING_FIELDS.has(field)"
               v-model="resourceDraft[field]"
               type="checkbox"
               class="toggle toggle-primary toggle-sm"
             />
             <input
+              v-else-if="NUMBER_ROUTING_FIELDS.has(field)"
+              v-model.number="resourceDraft[field]"
+              type="number"
+              class="input-bordered input input-sm"
+            />
+            <input
               v-else
               v-model="resourceDraft[field]"
-              :type="
-                /password|secret|private-key|psk/.test(field)
-                  ? 'password'
-                  : ['port', 'interval', 'mtu', 'alterId'].includes(field)
-                    ? 'number'
-                    : 'text'
-              "
+              :type="isSensitiveRoutingField(field) ? 'password' : 'text'"
               class="input-bordered input input-sm"
             />
           </label>

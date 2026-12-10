@@ -501,6 +501,7 @@ describe('stores/proxies latency state', () => {
       'node-a': 120,
       'node-b': 88,
     })
+    expect(recordTestResultMock).not.toHaveBeenCalled()
     expect(
       store.getLatencyByName('node-a', 'https://latency.test/provider'),
     ).toBe(120)

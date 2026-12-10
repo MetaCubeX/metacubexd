@@ -289,14 +289,16 @@ export const useProxiesStore = defineStore('proxies', () => {
         .map((name) => getNowProxyNodeName(name))
         .filter((name): name is string => !!name),
     )
+    if (nodeSet.size === 0) return
 
+    const nextLatencyMap = { ...latencyMap.value }
     nodeSet.forEach((nodeName) => {
-      replaceNodeLatency(
-        nodeName,
-        finalTestUrl,
-        configStore.latencyQualityMap.NOT_CONNECTED,
-      )
+      nextLatencyMap[nodeName] = {
+        ...(nextLatencyMap[nodeName] || {}),
+        [finalTestUrl]: configStore.latencyQualityMap.NOT_CONNECTED,
+      }
     })
+    latencyMap.value = nextLatencyMap
   }
 
   const clearLatencyTestStateForGroup = (
@@ -330,17 +332,29 @@ export const useProxiesStore = defineStore('proxies', () => {
     results: Record<string, number>,
     testUrl: string | null,
   ) => {
-    Object.entries(results).forEach(([nodeName, delay]) => {
-      recordLatencyTestResult(nodeName, testUrl, delay)
+    const entries = Object.entries(results)
+    if (entries.length === 0) return
+    const finalTestUrl = normalizeLatencyTestUrl(testUrl)
+    const nextLatencyMap = { ...latencyMap.value }
+    entries.forEach(([nodeName, delay]) => {
+      const resolvedNodeName = getNowProxyNodeName(nodeName)
+      const resultDelay = Number.isFinite(delay)
+        ? delay
+        : configStore.latencyQualityMap.NOT_CONNECTED
+      nextLatencyMap[resolvedNodeName] = {
+        ...(nextLatencyMap[resolvedNodeName] || {}),
+        [finalTestUrl]: resultDelay,
+      }
     })
+    latencyMap.value = nextLatencyMap
   }
 
   // Set proxies info
   const setProxiesInfo = (
     proxyList: (ProxyWithProvider | ProxyNodeWithProvider)[],
   ) => {
-    const newProxyNodeMap = { ...proxyNodeMap.value }
-    const newLatencyMap = { ...latencyMap.value }
+    const newProxyNodeMap: Record<string, ProxyInfo> = {}
+    const newLatencyMap: Record<string, Record<string, number>> = {}
 
     proxyList.forEach((proxy) => {
       const { allTestUrlLatency, allTestUrlLatencyHistory } =
@@ -855,6 +869,7 @@ export const useProxiesStore = defineStore('proxies', () => {
     const timeout = provider?.timeout ?? configStore.latencyTestTimeoutDuration
     const memberNames = provider?.proxies.map((proxy) => proxy.name) ?? []
     const results: Record<string, number> = {}
+    let failedCount = 0
 
     try {
       for (
@@ -876,16 +891,11 @@ export const useProxiesStore = defineStore('proxies', () => {
               results[nodeName] = delay
               recordLatencyTestResult(nodeName, finalTestUrl, delay)
               appendLatencyHistoryEntry(nodeName, finalTestUrl, delay)
-              nodeRecommendationStore.recordTestResult(
-                nodeName,
-                delay > 0 ? delay : null,
-                delay > 0,
-              )
             } catch {
+              failedCount++
               const failedDelay = configStore.latencyQualityMap.NOT_CONNECTED
               results[nodeName] = failedDelay
               appendLatencyHistoryEntry(nodeName, finalTestUrl, failedDelay)
-              nodeRecommendationStore.recordTestResult(nodeName, null, false)
             }
           }),
         )
@@ -896,7 +906,13 @@ export const useProxiesStore = defineStore('proxies', () => {
       } catch {
         /* best-effort refresh */
       }
+      recordLatencyTestResults(results, finalTestUrl)
       nodeRecommendationStore.recordBatchResults(results)
+      if (memberNames.length > 0 && failedCount === memberNames.length) {
+        throw new Error(
+          `All latency probes failed for provider "${providerName}"`,
+        )
+      }
     } finally {
       proxyProviderLatencyTestingMap.value[providerName] = false
     }

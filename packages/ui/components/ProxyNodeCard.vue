@@ -98,7 +98,7 @@ const isTooltipOpen = ref(false)
 // re-anchors on scroll, so it rides along with the list and covers the node
 // cards — leaving no way to tap another node (#popover-follows-scroll). Skip
 // the popover entirely on mobile; taps just select the node.
-const isTouchDevice = useMediaQuery('(pointer: coarse)')
+const isTouchDevice = useTouchDevice()
 
 let openTimeout: ReturnType<typeof setTimeout> | null = null
 let closeTimeout: ReturnType<typeof setTimeout> | null = null
@@ -161,67 +161,14 @@ function onTooltipMouseLeave() {
   closeTooltip()
 }
 
-// Mobile: a quick tap selects the node; a long-press opens the tooltip.
-// Tap and the synthetic click that follows touchend must NOT both fire —
-// long-press sets longPressFired so the resulting click skips selection.
-let touchStartX = 0
-let touchStartY = 0
-let longPressFired = false
-let longPressTimeout: ReturnType<typeof setTimeout> | null = null
-const TOUCH_MOVE_THRESHOLD = 10
-const LONG_PRESS_DURATION = 500
-
-function clearLongPress() {
-  if (longPressTimeout) {
-    clearTimeout(longPressTimeout)
-    longPressTimeout = null
-  }
-}
-
-function onTouchStart(e: TouchEvent) {
-  if (isTooltipOpen.value) return
-  const touch = e.touches[0]
-  if (!touch) return
-  touchStartX = touch.clientX
-  touchStartY = touch.clientY
-  longPressFired = false
-  clearLongPress()
-  longPressTimeout = setTimeout(() => {
-    longPressFired = true
-    openTooltip()
-  }, LONG_PRESS_DURATION)
-}
-
-function onTouchMove(e: TouchEvent) {
-  const touch = e.touches[0]
-  if (!touch) return
-  const dx = Math.abs(touch.clientX - touchStartX)
-  const dy = Math.abs(touch.clientY - touchStartY)
-  // Moved past the threshold — this is a scroll, not a long-press.
-  if (dx > TOUCH_MOVE_THRESHOLD || dy > TOUCH_MOVE_THRESHOLD) {
-    clearLongPress()
-  }
-}
-
-function onTouchEnd() {
-  // Lifted before the timer fired — a tap; let the click select the node.
-  clearLongPress()
-}
-
 onBeforeUnmount(() => {
   clearTimeouts()
-  clearLongPress()
   document.removeEventListener('click', onDocumentClick, true)
   document.removeEventListener('touchstart', onDocumentClick, true)
   releaseSingletonPopover(closeTooltip)
 })
 
 function onClick() {
-  // Long-press already opened the tooltip; swallow the trailing synthetic click.
-  if (longPressFired) {
-    longPressFired = false
-    return
-  }
   emit('click')
 }
 
@@ -250,9 +197,6 @@ function handleLatencyTest() {
       ]"
       @mouseenter="onMouseEnter"
       @mouseleave="onMouseLeave"
-      @touchstart="onTouchStart"
-      @touchmove="onTouchMove"
-      @touchend="onTouchEnd"
     >
       <!-- Top-edge light catch (subtle highlight) -->
       <span aria-hidden="true" class="proxy-card__highlight" />
@@ -488,7 +432,6 @@ function handleLatencyTest() {
     transform var(--dur-base) var(--ease-spring),
     box-shadow var(--dur-base) var(--ease-soft),
     background-color var(--dur-base) var(--ease-soft);
-  will-change: transform;
 }
 .proxy-card:hover {
   transform: translateY(-2px) scale(1.015);

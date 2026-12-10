@@ -2,6 +2,7 @@
 export interface IPSBResponse {
   ip: string
   country?: string
+  country_code?: string
   city?: string
   asn?: number
   asn_organization?: string
@@ -157,11 +158,7 @@ export interface IPInfo {
 
 // IP Provider type
 export type IPProvider =
-  | 'ip.sb'
-  | 'ipwho.is'
-  | 'ipapi.is'
-  | 'vpndetection.io'
-  | 'internetdata.io'
+  'ip.sb' | 'ipwho.is' | 'ipapi.is' | 'vpndetection.io' | 'internetdata.io'
 
 // Network latency result
 export interface LatencyResult {
@@ -169,21 +166,4 @@ export interface LatencyResult {
   latency: number | null
   status: 'success' | 'error' | 'pending'
   timestamp: number
-}
-
-// Network topology node
-export interface TopologyNode {
-  id: string
-  name: string
-  type: 'client' | 'proxy' | 'rule' | 'destination'
-  x?: number
-  y?: number
-}
-
-// Network topology edge
-export interface TopologyEdge {
-  source: string
-  target: string
-  traffic?: number
-  connections?: number
 }

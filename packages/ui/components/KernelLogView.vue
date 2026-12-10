@@ -17,9 +17,10 @@ onBeforeUnmount(() => {
   kernelStore.disconnectLogs()
 })
 
-// Auto-scroll to bottom on new lines.
+// Auto-scroll to bottom on new lines (tracks monotonic version so auto-scroll
+// keeps working even after logs hit LOG_CAP and array length stops growing).
 watch(
-  () => kernelStore.logs.length,
+  () => kernelStore.logVersion,
   async () => {
     await nextTick()
     if (scrollEl.value) scrollEl.value.scrollTop = scrollEl.value.scrollHeight

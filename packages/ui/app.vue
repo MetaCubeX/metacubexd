@@ -13,6 +13,9 @@ useHead({
 
 const configStore = useConfigStore()
 
+// Apply persisted custom CSS globally on app startup, not only on /config.
+useCustomCss()
+
 // vue-sonner defaults to a light theme, but the app default theme is dark, so an
 // unbound toaster ships bright cards over a dark UI. Derive the toaster theme
 // from the active daisyUI theme's color-scheme (daisyUI v5 emits it per theme).

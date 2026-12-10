@@ -34,29 +34,14 @@ export interface ControlConfig {
   token?: string
 }
 
-// Desktop preload bridge shape (SHARED CONTRACTS).
-interface MetacubexdBridge {
-  isDesktop?: boolean
-  control?: { base: string; token?: string }
-}
-
 export function resolveControlConfig(): ControlConfig {
-  const w =
-    typeof window !== 'undefined'
-      ? (window as unknown as {
-          metacubexd?: MetacubexdBridge
-          __METACUBEXD_CONFIG__?: { controlToken?: string }
-        })
-      : undefined
+  const w = typeof window !== 'undefined' ? window : undefined
   const bridge = w?.metacubexd?.control
   if (bridge?.base) {
     return { base: stripTrailingSlash(bridge.base), token: bridge.token }
   }
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : ''
-  // All-in-One server mode: the dashboard is served same-origin with the agent,
+  const origin = w?.location?.origin ? w.location.origin : ''
+  // All-in-One Server: the dashboard is served same-origin with the agent,
   // and the server injects CONTROL_TOKEN into config.js so control unlocks
   // automatically (#2074). Plain static deploys leave controlToken undefined.
   const token = w?.__METACUBEXD_CONFIG__?.controlToken || undefined

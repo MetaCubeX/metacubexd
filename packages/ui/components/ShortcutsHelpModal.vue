@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ShortcutAction } from '~/constants/shortcuts'
+import { IconX } from '@tabler/icons-vue'
 import {
   formatShortcutKey,
   SHORTCUT_CATEGORIES,
@@ -58,8 +59,12 @@ watch(
         <h3 id="shortcuts-help-title" class="text-lg font-bold">
           {{ t('shortcuts.title', 'Keyboard Shortcuts') }}
         </h3>
-        <button class="btn btn-circle btn-ghost btn-sm" @click="close">
-          <span class="i-tabler-x size-5" />
+        <button
+          class="btn btn-circle btn-ghost btn-sm"
+          :aria-label="t('close', 'Close')"
+          @click="close"
+        >
+          <IconX class="size-5" />
         </button>
       </div>
 

@@ -30,6 +30,7 @@ import { orderProxyModes } from '~/utils'
 const route = useRoute()
 const { t } = useI18n()
 const configStore = useConfigStore()
+const proxiesStore = useProxiesStore()
 const { hasAgent, hasFeature } = useControlInfo()
 const configActions = useConfigActions()
 
@@ -109,6 +110,9 @@ function selectMode(mode: string) {
   updateConfigMutation.mutate(
     { key: 'mode', value: mode },
     {
+      onSuccess: () => {
+        void proxiesStore.closeAllConnections()
+      },
       onError: () => {
         currentMode.value = previous
         toast.error(t('modeSwitchFailed'))

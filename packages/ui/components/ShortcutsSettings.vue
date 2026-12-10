@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ShortcutAction } from '~/constants/shortcuts'
+import { IconEdit, IconX } from '@tabler/icons-vue'
 import {
   formatShortcutKey,
   SHORTCUT_CATEGORIES,
@@ -16,12 +17,19 @@ const isMobile = useMediaQuery('(max-width: 768px)')
 const editingKey = ref<ShortcutAction | null>(null)
 const pendingKey = ref<string>('')
 const conflictWith = ref<ShortcutAction | null>(null)
+const captureRef = ref<HTMLElement[] | HTMLElement | null>(null)
 
-// Start editing a shortcut
+// Start editing a shortcut and focus the key-capture element immediately
 const startEditing = (action: ShortcutAction) => {
   editingKey.value = action
   pendingKey.value = ''
   conflictWith.value = null
+  nextTick(() => {
+    const target = Array.isArray(captureRef.value)
+      ? captureRef.value[0]
+      : captureRef.value
+    target?.focus()
+  })
 }
 
 // Cancel editing
@@ -46,6 +54,9 @@ const handleKeyDown = (event: KeyboardEvent) => {
     return
   }
 
+  // Ignore bare modifier keys
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(key)) return
+
   // Build key string
   let keyString = ''
   if (key === '?') {
@@ -63,7 +74,6 @@ const handleKeyDown = (event: KeyboardEvent) => {
   if (conflict) {
     conflictWith.value = conflict
   } else {
-    // Apply the change
     shortcutsStore.updateShortcut(editingKey.value, keyString)
     cancelEditing()
   }
@@ -122,14 +132,19 @@ const isCustomized = (action: ShortcutAction) => {
           <template v-if="editingKey === action">
             <div class="flex items-center gap-2">
               <kbd
+                ref="captureRef"
                 class="kbd animate-pulse border-primary kbd-sm"
                 tabindex="0"
                 @keydown="handleKeyDown"
               >
                 {{ pendingKey || t('shortcuts.pressKey', 'Press a key...') }}
               </kbd>
-              <button class="btn btn-ghost btn-xs" @click="cancelEditing">
-                <span class="i-tabler-x size-4" />
+              <button
+                class="btn btn-ghost btn-xs"
+                :aria-label="t('cancel', 'Cancel')"
+                @click="cancelEditing"
+              >
+                <IconX class="size-4" />
               </button>
             </div>
             <!-- Conflict warning -->
@@ -138,7 +153,7 @@ const isCustomized = (action: ShortcutAction) => {
                 {{ t('shortcuts.conflictWith', 'Conflicts with') }}
                 {{ t(SHORTCUT_LABELS[conflictWith], conflictWith) }}
               </span>
-              <button class="btn btn-xs btn-warning" @click="forceApply">
+              <button class="btn btn-warning btn-xs" @click="forceApply">
                 {{ t('shortcuts.forceApply', 'Apply anyway') }}
               </button>
             </div>
@@ -157,7 +172,7 @@ const isCustomized = (action: ShortcutAction) => {
                   )
                 }}
               </kbd>
-              <span class="i-tabler-edit size-3 opacity-50" />
+              <IconEdit class="size-3 opacity-50" />
             </button>
           </template>
         </div>
@@ -166,7 +181,7 @@ const isCustomized = (action: ShortcutAction) => {
 
     <!-- Reset button -->
     <div class="mt-2 flex justify-end">
-      <button class="btn btn-outline btn-sm btn-error" @click="resetAll">
+      <button class="btn btn-outline btn-error btn-sm" @click="resetAll">
         <svg
           xmlns="http://www.w3.org/2000/svg"
           class="size-4"

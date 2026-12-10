@@ -15,8 +15,10 @@ import {
   IconZoomInFilled,
   IconZoomOutFilled,
 } from '@tabler/icons-vue'
-import { LOG_LEVEL } from '~/constants'
+import { CellRenderer } from '~/components/CellRenderer'
+import { LOG_LEVEL, LOGS_TABLE_MAX_ROWS_LIST } from '~/constants'
 import { copyText } from '~/utils/clipboard'
+import { downloadBlob } from '~/utils/download'
 
 const { t } = useI18n()
 
@@ -61,8 +63,8 @@ interface LogColumn {
   groupValue?: (log: LogWithSeq) => string
 }
 
-// Column definitions with render functions
-const columns: LogColumn[] = [
+// Column definitions with render functions (reactive to locale switches)
+const columns = computed<LogColumn[]>(() => [
   {
     id: 'seq',
     label: t('sequence'),
@@ -98,7 +100,7 @@ const columns: LogColumn[] = [
     groupable: false,
     render: (log) => log.payload,
   },
-]
+])
 
 // Sort state
 const sortColumn = useLocalStorage('logsTableSortColumn', 'seq')
@@ -123,7 +125,7 @@ const filteredLogs = computed(() => {
 
 // Sorted logs
 const sortedLogs = computed(() => {
-  const col = columns.find((c) => c.id === sortColumn.value)
+  const col = columns.value.find((c) => c.id === sortColumn.value)
   if (!col?.sortValue) return filteredLogs.value
 
   return [...filteredLogs.value].sort((a, b) => {
@@ -144,7 +146,7 @@ const sortedLogs = computed(() => {
 // Get current grouping column definition
 const groupingColumnDef = computed(() =>
   groupingColumn.value
-    ? columns.find((c) => c.id === groupingColumn.value)
+    ? columns.value.find((c) => c.id === groupingColumn.value)
     : null,
 )
 
@@ -203,7 +205,7 @@ const rowModel = computed<TableRow[]>(() => {
 
 // Sorting
 function isSortableColumn(colId: string) {
-  return columns.find((c) => c.id === colId)?.sortable ?? false
+  return columns.value.find((c) => c.id === colId)?.sortable ?? false
 }
 
 function isColumnSorted(colId: string) {
@@ -211,7 +213,7 @@ function isColumnSorted(colId: string) {
 }
 
 function handleSort(colId: string) {
-  const col = columns.find((c) => c.id === colId)
+  const col = columns.value.find((c) => c.id === colId)
   if (!col?.sortable) return
 
   if (sortColumn.value === colId) {
@@ -264,13 +266,11 @@ async function copyLogs() {
 }
 
 function downloadLogs() {
-  const blob = new Blob([logsToText()], { type: 'text/plain' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `mihomo-logs-${new Date().toISOString()}.log`
-  anchor.click()
-  URL.revokeObjectURL(url)
+  downloadBlob(
+    logsToText(),
+    `mihomo-logs-${new Date().toISOString()}.log`,
+    'text/plain',
+  )
 }
 </script>
 
@@ -423,7 +423,7 @@ function downloadLogs() {
                 :class="index === 0 ? 'py-1 leading-6' : ''"
                 class="border-b border-base-content/5"
               >
-                <component :is="() => col.render(row.original)" />
+                <CellRenderer :render="() => col.render(row.original)" />
               </td>
             </tr>
           </template>
@@ -485,11 +485,13 @@ function downloadLogs() {
             v-model="configStore.logMaxRows"
             class="w-full cursor-pointer rounded-lg border border-base-content/10 bg-base-100 px-3.5 py-2.5 text-sm text-base-content transition-colors duration-200 focus:border-primary"
           >
-            <option :value="200">200</option>
-            <option :value="300">300</option>
-            <option :value="500">500</option>
-            <option :value="800">800</option>
-            <option :value="1000">1000</option>
+            <option
+              v-for="rows in LOGS_TABLE_MAX_ROWS_LIST"
+              :key="rows"
+              :value="rows"
+            >
+              {{ rows }}
+            </option>
           </select>
         </div>
       </div>

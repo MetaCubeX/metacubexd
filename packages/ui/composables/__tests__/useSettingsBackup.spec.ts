@@ -79,6 +79,19 @@ describe('composables/useSettingsBackup object export/import', () => {
     expect(localStorage.getItem('selectedEndpoint')).toBeNull()
   })
 
+  it('excludes machine-local caches (reverseDnsCache, nodePerformanceHistory, dataUsageBaseline)', () => {
+    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('reverseDnsCache', '{}')
+    localStorage.setItem('nodePerformanceHistory', '[]')
+    localStorage.setItem('dataUsageBaseline', '{}')
+
+    const bundle = useSettingsBackup().exportSettings()
+    expect(bundle.settings.theme).toBe('dark')
+    expect(bundle.settings.reverseDnsCache).toBeUndefined()
+    expect(bundle.settings.nodePerformanceHistory).toBeUndefined()
+    expect(bundle.settings.dataUsageBaseline).toBeUndefined()
+  })
+
   it('applySettings() rejects a bundle that is not a metacubexd backup', () => {
     expect(() =>
       useSettingsBackup().applySettings({ app: 'something-else' } as never),

@@ -316,4 +316,16 @@ describe('stores/connections closed connections window', () => {
       CONNECTIONS_TABLE_MAX_CLOSED_ROWS + 1,
     )
   })
+
+  it('clears activeConnections and moves them to closedConnections on an empty snapshot', () => {
+    const store = useConnectionsStore()
+    store.updateFromWsMsg(
+      makeMsg(10, 20, [makeConn('c1', 10, 20), makeConn('c2', 5, 10)]),
+    )
+    expect(store.activeConnections).toHaveLength(2)
+
+    store.updateFromWsMsg(makeMsg(10, 20, []))
+    expect(store.activeConnections).toHaveLength(0)
+    expect(store.closedConnections.map((c) => c.id)).toEqual(['c1', 'c2'])
+  })
 })

@@ -6,26 +6,12 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '~/composables/useQueries'
 import { useProxiesStore } from '~/stores/proxies'
 
-interface BackendInvalidatePayload {
-  reason?: string
-}
-
-interface MetacubexdBridge {
-  isDesktop?: boolean
-  onBackendInvalidate?: (
-    cb: (payload: BackendInvalidatePayload) => void,
-  ) => () => void
-}
-
 export default defineNuxtPlugin({
   name: 'desktop-sync',
   // vue-query registers QueryClient; we must run after it.
   dependsOn: ['vue-query'],
   setup() {
-    const bridge =
-      typeof window !== 'undefined'
-        ? (window as unknown as { metacubexd?: MetacubexdBridge }).metacubexd
-        : undefined
+    const bridge = typeof window !== 'undefined' ? window.metacubexd : undefined
     if (!bridge?.isDesktop || !bridge.onBackendInvalidate) return
 
     const queryClient = useQueryClient()

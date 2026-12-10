@@ -31,6 +31,7 @@ import {
   gapLeadingFlag,
 } from '~/utils'
 import { renderTwoLineCell } from '~/utils/connectionCells'
+import { downloadBlob } from '~/utils/download'
 
 const { t, locale } = useI18n()
 
@@ -326,6 +327,7 @@ const allColumns: ConnectionColumn[] = [
     key: 'inboundUser',
     groupable: true,
     sortable: true,
+    sortId: 'InboundUser',
     render: (conn: Connection) => getInboundUser(conn),
     groupValue: (conn: Connection) => getInboundUser(conn),
   },
@@ -558,6 +560,7 @@ const paginatedConnections = computed(() => {
 
 const paginationInfo = computed(() => {
   const total = filteredConnections.value.length
+  if (total === 0) return '0-0 / 0'
   const start = currentPage.value * pageSize.value + 1
   const end = Math.min((currentPage.value + 1) * pageSize.value, total)
   return `${start}-${end} / ${total}`
@@ -566,6 +569,13 @@ const paginationInfo = computed(() => {
 // Reset page when filters change
 watch([activeTab, globalFilter, sourceIPFilter, enableQuickFilter], () => {
   currentPage.value = 0
+})
+
+// Clamp currentPage when filteredConnections shrinks or pageSize grows
+watch(totalPages, (pages) => {
+  if (currentPage.value >= pages) {
+    currentPage.value = Math.max(0, pages - 1)
+  }
 })
 
 // Get current grouping column definition
@@ -679,26 +689,20 @@ function showConnectionDetails(conn: Connection) {
 
 // Export the CURRENT connections (filteredConnections already respects the
 // active tab, source-IP/quick/global filters and the sort order) as a file
-// download. Mirrors the logs page's Blob/anchor approach.
-function downloadBlob(text: string, mime: string, extension: string) {
-  const blob = new Blob([text], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `mihomo-connections-${new Date().toISOString()}.${extension}`
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
+// download.
 function exportConnectionsCSV() {
-  downloadBlob(connectionsToCSV(filteredConnections.value), 'text/csv', 'csv')
+  downloadBlob(
+    connectionsToCSV(filteredConnections.value),
+    `mihomo-connections-${new Date().toISOString()}.csv`,
+    'text/csv',
+  )
 }
 
 function exportConnectionsJSON() {
   downloadBlob(
     connectionsToJSON(filteredConnections.value),
+    `mihomo-connections-${new Date().toISOString()}.json`,
     'application/json',
-    'json',
   )
 }
 </script>

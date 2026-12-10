@@ -3,6 +3,8 @@
 // migration. Preferences live in localStorage via VueUse's useLocalStorage, so a
 // backup is just a snapshot of the relevant keys.
 
+import { downloadBlob } from '~/utils/download'
+
 const BACKUP_VERSION = 1
 
 // Sensitive or machine-local keys that must NEVER be exported: backend secrets,
@@ -11,6 +13,9 @@ const EXCLUDED_KEYS = new Set([
   'endpointList',
   'selectedEndpoint',
   'geoIPCache',
+  'reverseDnsCache',
+  'nodePerformanceHistory',
+  'dataUsageBaseline',
   'webdavBackupConfig',
 ])
 const EXCLUDED_PREFIXES = ['bing', 'vue-query']
@@ -49,20 +54,16 @@ export function useSettingsBackup() {
   }
 
   function downloadSettings() {
-    const blob = new Blob([JSON.stringify(buildBackup(), null, 2)], {
-      type: 'application/json',
-    })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
     const timestamp = new Date()
       .toISOString()
       .slice(0, 19)
       .replaceAll(':', '-')
       .replace('T', '-')
-    anchor.download = `metacubexd-settings-${timestamp}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
+    downloadBlob(
+      JSON.stringify(buildBackup(), null, 2),
+      `metacubexd-settings-${timestamp}.json`,
+      'application/json',
+    )
   }
 
   // Snapshot the (non-excluded) settings as a plain object — the same shape

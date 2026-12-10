@@ -217,8 +217,6 @@ export const useConnectionsStore = defineStore('connections', () => {
     const activeIds = new Set(rawConns.map((c) => c.id))
     cleanupInactiveConnections(activeIds)
 
-    if (rawConns.length === 0) return
-
     const activeConns = restructRawMsgToConnection(
       rawConns,
       activeConnections.value,

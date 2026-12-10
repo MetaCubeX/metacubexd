@@ -212,21 +212,7 @@ export type ConnectionsTableColumnWidths = Partial<
 >
 
 export type DataUsageType =
-  | 'sourceIP'
-  | 'host'
-  | 'process'
-  | 'outbound'
-  | 'inboundUser'
-
-export interface DataUsageEntry {
-  type: DataUsageType
-  label: string
-  upload: number
-  download: number
-  total: number
-  firstSeen: number
-  lastSeen: number
-}
+  'sourceIP' | 'host' | 'process' | 'outbound' | 'inboundUser'
 
 export interface TrafficData {
   up: number

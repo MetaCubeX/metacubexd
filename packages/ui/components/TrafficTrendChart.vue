@@ -113,7 +113,8 @@ watch([() => props.startTime, () => props.endTime], () => {
 watch(
   () => configStore.curTheme,
   () => {
-    if (chart) {
+    nextTick(() => {
+      if (!chart) return
       const themeColors = getChartThemeColors()
       chart.update({
         xAxis: {
@@ -126,7 +127,7 @@ watch(
         },
         legend: { itemStyle: { color: themeColors.textColor } },
       })
-    }
+    })
   },
 )
 

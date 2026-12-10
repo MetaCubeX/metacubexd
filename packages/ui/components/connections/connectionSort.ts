@@ -41,6 +41,19 @@ export function sortConnections(
           b.metadata.sourceIP || '',
         )
         break
+      case 'InboundUser':
+        comparison = (
+          a.metadata.inboundUser ||
+          a.metadata.inboundIP ||
+          a.metadata.inboundName ||
+          ''
+        ).localeCompare(
+          b.metadata.inboundUser ||
+            b.metadata.inboundIP ||
+            b.metadata.inboundName ||
+            '',
+        )
+        break
       default:
         // Clearing the sort explicitly preserves the backend's order.
         return 0

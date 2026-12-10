@@ -1,12 +1,6 @@
-import type {
-  InternetDataResponse,
-  IPAPIResponse,
-  IPInfo,
-  IPSBResponse,
-  IPWhoIsResponse,
-  VPNDetectionResponse,
-} from '~/types/network'
+import type { IPInfo } from '~/types/network'
 import ky from 'ky'
+import { parseProviderIPInfo } from '~/utils/ipProviders'
 
 export type CurrentIPProvider =
   | 'ip.sb'
@@ -35,103 +29,10 @@ const IP_PROVIDER_ORDER: CurrentIPProvider[] = [
   'internetdata.io',
 ]
 
-// Parse IP.SB response
-function parseIPSBResponse(data: IPSBResponse): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.country,
-    city: data.city,
-    asn: data.asn,
-    org: data.asn_organization,
-  }
-}
-
-// Parse ipwho.is response
-function parseIPWhoIsResponse(data: IPWhoIsResponse): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.country,
-    countryCode: data.country_code,
-    city: data.city,
-    region: data.region,
-    asn: data.connection?.asn,
-    org: data.connection?.org,
-    isp: data.connection?.isp,
-    latitude: data.latitude,
-    longitude: data.longitude,
-    timezone: data.timezone?.id,
-  }
-}
-
-// Parse ipapi.is response
-function parseIPAPIResponse(data: IPAPIResponse): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.location?.country,
-    countryCode: data.location?.country_code,
-    city: data.location?.city,
-    region: data.location?.state,
-    asn: data.asn?.asn,
-    org: data.asn?.org,
-    isProxy: data.is_proxy,
-    isVPN: data.is_vpn,
-    latitude: data.location?.latitude,
-    longitude: data.location?.longitude,
-    timezone: data.location?.timezone,
-  }
-}
-
-function parseIPInfoResponse(data: {
-  ip: string
-  country?: string
-  city?: string
-  region?: string
-  org?: string
-}): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.country,
-    countryCode: data.country,
-    city: data.city,
-    region: data.region,
-    org: data.org,
-  }
-}
-
-// Parse VPNDetection response; Tor exits and privacy relays count as proxies
-function parseVPNDetectionResponse(data: VPNDetectionResponse): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.location?.country_name,
-    countryCode: data.location?.country,
-    asn: data.asn?.asn,
-    org: data.asn?.name,
-    isProxy: data.is_tor || data.is_relay,
-    isVPN: data.is_vpn,
-    timezone: data.location?.timezone,
-  }
-}
-
 // Clean only when the provider answered the VPN flag and nothing is flagged:
 // VPNDetection's VPN flag comes with a free key, so an answer may leave it out
 export function isCleanIP(info: IPInfo): boolean {
   return info.isVPN === false && !info.isProxy
-}
-
-// Parse InternetData response; region, city and coordinates come with a key
-function parseInternetDataResponse(data: InternetDataResponse): IPInfo {
-  return {
-    ip: data.ip,
-    country: data.location?.country_name,
-    countryCode: data.location?.country,
-    city: data.location?.city,
-    region: data.location?.region,
-    asn: data.asn?.asn,
-    org: data.company?.name ?? data.asn?.name,
-    latitude: data.location?.latitude,
-    longitude: data.location?.longitude,
-    timezone: data.location?.timezone,
-  }
 }
 
 // Fetch IP information from a specific provider
@@ -143,38 +44,7 @@ export async function fetchIPInfo(
     .get(url, { timeout: 5000, cache: 'no-store' })
     .json()
 
-  let info: IPInfo
-  switch (provider) {
-    case 'ip.sb':
-      info = parseIPSBResponse(response as IPSBResponse)
-      break
-    case 'ipwho.is':
-      info = parseIPWhoIsResponse(response as IPWhoIsResponse)
-      break
-    case 'ipapi.is':
-      info = parseIPAPIResponse(response as IPAPIResponse)
-      break
-    case 'ipinfo.io':
-      info = parseIPInfoResponse(
-        response as {
-          ip: string
-          country?: string
-          city?: string
-          region?: string
-          org?: string
-        },
-      )
-      break
-    case 'vpndetection.io':
-      info = parseVPNDetectionResponse(response as VPNDetectionResponse)
-      break
-    case 'internetdata.io':
-      info = parseInternetDataResponse(response as InternetDataResponse)
-      break
-    default:
-      throw new Error(`Unknown IP provider: ${provider}`)
-  }
-
+  const info = parseProviderIPInfo(provider, response)
   if (typeof info.ip !== 'string' || !info.ip) {
     throw new Error(`Invalid IP response from ${provider}`)
   }
@@ -208,14 +78,17 @@ export function useIPInfo() {
           currentProvider.value = candidate
           return
         } catch {
-          // Try the next provider when this endpoint is unavailable.
+          // Try the next provider when the current one fails or returns an invalid payload
         }
       }
-      if (currentRequest !== requestId) return
-      error.value = 'All IP information providers failed'
-      ipInfo.value = null
+
+      if (currentRequest === requestId) {
+        error.value = 'Failed to fetch IP information from all providers'
+      }
     } finally {
-      if (currentRequest === requestId) isLoading.value = false
+      if (currentRequest === requestId) {
+        isLoading.value = false
+      }
     }
   }
 

@@ -115,4 +115,22 @@ describe('stores/kernel', () => {
     expect(() => es.emit('not json')).not.toThrow()
     expect(store.logs).toHaveLength(0)
   })
+
+  it('restores connected on SSE open/message after an error and increments logVersion past LOG_CAP', () => {
+    const store = useKernelStore()
+    store.connectLogs()
+    const es = (globalThis as any).__lastEventSource
+    es.onerror?.()
+    expect(store.connected).toBe(false)
+    es.onopen?.()
+    expect(store.connected).toBe(true)
+
+    for (let i = 0; i < 1005; i++) {
+      es.emit(
+        JSON.stringify({ type: 'log', stream: 'stdout', line: `l${i}`, ts: i }),
+      )
+    }
+    expect(store.logs).toHaveLength(1000)
+    expect(store.logVersion).toBe(1005)
+  })
 })

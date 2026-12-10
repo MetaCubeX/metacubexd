@@ -335,12 +335,24 @@ watch(
   },
 )
 
+// Track pending timers and unmount state so async setup/watchers never leak
+const pendingTimers = new Set<ReturnType<typeof setTimeout>>()
+let isUnmounted = false
+
+function scheduleTimer(fn: () => void, ms: number) {
+  const handle = setTimeout(() => {
+    pendingTimers.delete(handle)
+    if (!isUnmounted) fn()
+  }, ms)
+  pendingTimers.add(handle)
+}
+
 // Watch collapsed state to create/destroy chart
 watch(isCollapsed, (collapsed) => {
   if (!collapsed && isVisible.value) {
     // When expanding, wait for DOM to update then create chart
     nextTick(() => {
-      setTimeout(() => {
+      scheduleTimer(() => {
         if (chartContainer.value && globalStore.latestTraffic) {
           createChart()
         }
@@ -357,7 +369,7 @@ watch(isCollapsed, (collapsed) => {
 watch(isVisible, (visible) => {
   if (visible && !isCollapsed.value) {
     nextTick(() => {
-      setTimeout(() => {
+      scheduleTimer(() => {
         if (chartContainer.value && globalStore.latestTraffic) {
           createChart()
         }
@@ -376,7 +388,7 @@ watch(
     if (expanded) {
       // When sidebar expands, wait for DOM to update then create chart
       nextTick(() => {
-        setTimeout(() => {
+        scheduleTimer(() => {
           if (sidebarChartContainer.value && globalStore.latestTraffic) {
             createSidebarChart()
           }
@@ -391,32 +403,39 @@ const headerTargetExists = ref(false)
 const sidebarTargetExists = ref(false)
 const sidebarExpandedTargetExists = ref(false)
 
+function refreshTeleportTargets() {
+  if (typeof document === 'undefined') return
+  headerTargetExists.value = !!document.getElementById(
+    'header-traffic-indicator',
+  )
+  sidebarTargetExists.value = !!document.getElementById(
+    'sidebar-traffic-indicator',
+  )
+  sidebarExpandedTargetExists.value = !!document.getElementById(
+    'sidebar-traffic-expanded',
+  )
+}
+
+const route = useRoute()
+watch(
+  () => route.path,
+  () => nextTick(refreshTeleportTargets),
+)
+
 // Sidebar chart container ref
 const sidebarChartContainer = ref<HTMLDivElement | null>(null)
 let sidebarChart: Highcharts.Chart | undefined
 
 // Create chart on mount if conditions are met
 onMounted(async () => {
-  // Check for teleport targets after mount. Independent of Highcharts, so run
-  // it before awaiting the lazy chart bundle — the traffic numbers can show up
-  // without waiting for the chart library to download.
-  nextTick(() => {
-    headerTargetExists.value = !!document.getElementById(
-      'header-traffic-indicator',
-    )
-    sidebarTargetExists.value = !!document.getElementById(
-      'sidebar-traffic-indicator',
-    )
-    sidebarExpandedTargetExists.value = !!document.getElementById(
-      'sidebar-traffic-expanded',
-    )
-  })
+  nextTick(refreshTeleportTargets)
 
   hc = await loadHighcharts()
+  if (isUnmounted) return
 
   // Create chart if visible and expanded
   if (isVisible.value && !isCollapsed.value && globalStore.latestTraffic) {
-    setTimeout(() => {
+    scheduleTimer(() => {
       if (chartContainer.value) {
         createChart()
       }
@@ -425,7 +444,7 @@ onMounted(async () => {
 
   // Create sidebar chart
   if (globalStore.latestTraffic) {
-    setTimeout(() => {
+    scheduleTimer(() => {
       if (sidebarChartContainer.value) {
         createSidebarChart()
       }
@@ -435,6 +454,10 @@ onMounted(async () => {
 
 // Cleanup on unmount
 onBeforeUnmount(() => {
+  isUnmounted = true
+  onDragEnd()
+  for (const timer of pendingTimers) clearTimeout(timer)
+  pendingTimers.clear()
   if (chart) {
     chart.destroy()
     chart = undefined

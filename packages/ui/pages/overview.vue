@@ -32,11 +32,20 @@ onMounted(() => {
   }
 })
 
-// Reactive theme colors - recomputes when theme changes
-const themeColors = computed(() => {
-  // Access curTheme to create reactive dependency
-  void configStore.curTheme
-  return getChartThemeColors()
+// Reactive theme colors - re-read after DOM updates so data-theme has settled
+const themeColors = ref(getChartThemeColors())
+watch(
+  () => configStore.curTheme,
+  () => {
+    nextTick(() => {
+      themeColors.value = getChartThemeColors()
+    })
+  },
+)
+onMounted(() => {
+  nextTick(() => {
+    themeColors.value = getChartThemeColors()
+  })
 })
 
 // Chart refs
@@ -629,7 +638,7 @@ watch(
   </div>
 </template>
 
-<style>
+<style scoped>
 @keyframes fade-slide-in {
   from {
     opacity: 0;

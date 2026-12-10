@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FunctionalComponent, VNode } from 'vue'
+import type { VNode } from 'vue'
 import type { CONNECTIONS_TABLE_ACCESSOR_KEY } from '~/constants'
 import type { Connection } from '~/types'
 import {
@@ -10,6 +10,7 @@ import {
   IconZoomInFilled,
   IconZoomOutFilled,
 } from '@tabler/icons-vue'
+import { CellRenderer } from '~/components/CellRenderer'
 import { copyText } from '~/utils/clipboard'
 
 // Column definition interface
@@ -65,18 +66,6 @@ const emit = defineEmits<{
   rowClick: [conn: Connection]
 }>()
 
-// Render a cell's VNode through a component with a STABLE identity. Passing an
-// inline `() => render(...)` straight to `<component :is>` produced a brand new
-// component type on every render, so Vue unmounted + remounted every cell on
-// each (high-frequency, WebSocket-driven) connections update instead of
-// patching it in place. A constant wrapper keeps the vnode type stable; the
-// changing `render` prop just triggers a patch. Fallthrough `class` is applied
-// to the rendered root as before.
-const CellRenderer: FunctionalComponent<{
-  render: () => VNode | string | null
-}> = (props) => props.render() as VNode
-CellRenderer.props = ['render']
-
 const { t } = useI18n()
 const configStore = useConfigStore()
 
@@ -127,10 +116,13 @@ function columnWidth(col: ConnectionColumn): number {
   return COLUMN_WIDTHS[col.id] ?? 14
 }
 
+let activeResizeCleanup: (() => void) | null = null
+
 function startColumnResize(col: ConnectionColumn, e: PointerEvent) {
   const handle = e.currentTarget as HTMLElement
   const table = handle.closest('table')
   if (!table) return
+  activeResizeCleanup?.()
   // Column widths are in em of the table's font size, which follows the
   // table size setting, so convert the pointer movement with that size.
   const emPx = Number.parseFloat(getComputedStyle(table).fontSize) || 16
@@ -145,10 +137,14 @@ function startColumnResize(col: ConnectionColumn, e: PointerEvent) {
       width: Math.round(Math.min(80, Math.max(3, width)) * 10) / 10,
     }
   }
-  const end = () => {
+  const removeListeners = () => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', end)
     window.removeEventListener('pointercancel', end)
+    if (activeResizeCleanup === removeListeners) activeResizeCleanup = null
+  }
+  const end = () => {
+    removeListeners()
     if (draggedWidth.value) {
       configStore.connectionsTableColumnWidths = {
         ...configStore.connectionsTableColumnWidths,
@@ -157,6 +153,7 @@ function startColumnResize(col: ConnectionColumn, e: PointerEvent) {
     }
     draggedWidth.value = null
   }
+  activeResizeCleanup = removeListeners
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', end)
   window.addEventListener('pointercancel', end)
@@ -328,8 +325,17 @@ async function copyCell(
   if (copiedTimer) clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => {
     copiedCellKey.value = null
+    copiedTimer = undefined
   }, 1000)
 }
+
+onUnmounted(() => {
+  activeResizeCleanup?.()
+  if (copiedTimer) {
+    clearTimeout(copiedTimer)
+    copiedTimer = undefined
+  }
+})
 </script>
 
 <template>
