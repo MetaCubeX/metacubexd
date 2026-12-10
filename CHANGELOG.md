@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.279.1](https://github.com/MetaCubeX/metacubexd/compare/v1.279.0...v1.279.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent:** harden supervisor lifecycle, scheduler, validation and split router ([530d078](https://github.com/MetaCubeX/metacubexd/commit/530d0786d5c5f40847d45beb6968847d349e1187))
+* **config-editor:** prevent conflict mutations and split editor modules ([31522ea](https://github.com/MetaCubeX/metacubexd/commit/31522ea69c4b6c5cffec21affffea708736a269e))
+* **desktop:** eliminate sysproxy shell injection, harden helper IPC and split main ([0304b87](https://github.com/MetaCubeX/metacubexd/commit/0304b87329bea8f6e81620f16f7df5f8a9c146e8))
+* **server:** unify control auth, fix SPA fallback path and add shutdown cleanup ([644bbe6](https://github.com/MetaCubeX/metacubexd/commit/644bbe6620a30be33c0ddd8ba199355100846449))
+* **ui:** fix connection/shortcut/latency bugs, clean dead code and split views ([b02eb47](https://github.com/MetaCubeX/metacubexd/commit/b02eb47b123bc582efb09669a40e582231045032))
+
 ## [1.279.0](https://github.com/MetaCubeX/metacubexd/compare/v1.278.1...v1.279.0) (2026-12-10)
 
 
