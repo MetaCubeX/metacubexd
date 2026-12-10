@@ -1279,6 +1279,122 @@ describe('createControlRouter — WebDAV backup/restore', () => {
     })
     expect(res.status).toBeGreaterThanOrEqual(500)
   })
+
+  it('pOST /restore validates historical filename and fetches it when valid', async () => {
+    const dav = makeWebdav()
+    dav.client.get = vi.fn(async () =>
+      JSON.stringify({ version: 1, profiles: [] }),
+    )
+    const deps = {
+      ...makeDeps(),
+      createWebdavClient: dav.createWebdavClient,
+    }
+    srv = await mount(deps as never)
+
+    const badRes = await fetch(`${srv.base}/api/control/restore`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        webdav: { url: 'https://dav/', username: 'u', password: 'p' },
+        filename: '../secret.json',
+      }),
+    })
+    expect(badRes.status).toBe(400)
+    expect(dav.client.get).not.toHaveBeenCalled()
+
+    const validName =
+      'metacubexd-backup-2026-01-01T00-00-00-000Z-00000000-0000-4000-8000-000000000000.json'
+    const okRes = await fetch(`${srv.base}/api/control/restore`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        webdav: {
+          url: 'https://dav/',
+          username: 'u',
+          password: 'p',
+          dir: 'mcxd',
+        },
+        filename: validName,
+      }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(dav.client.get).toHaveBeenCalledWith(`mcxd/${validName}`)
+  })
+
+  it('gET/PUT /backup/schedule requires token and maps busy conflicts to 409', async () => {
+    const { BackupBusyError, createBackupScheduler } =
+      await import('./backup-scheduler')
+    const baseDeps = makeDeps()
+    const backupScheduler = createBackupScheduler({
+      homeDir: baseDeps.homeDir,
+      profiles: baseDeps.profiles,
+    })
+    const deps = {
+      ...baseDeps,
+      token: 'secret-token',
+      backupScheduler,
+    }
+    srv = await mount(deps as never)
+    const auth = {
+      authorization: 'Bearer secret-token',
+      'content-type': 'application/json',
+    }
+
+    const initial = await fetch(`${srv.base}/api/control/backup/schedule`, {
+      headers: auth,
+    })
+    expect(initial.status).toBe(200)
+    expect(await initial.json()).toMatchObject({ enabled: false })
+
+    const invalid = await fetch(`${srv.base}/api/control/backup/schedule`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ enabled: true, intervalHours: 0, retention: 1 }),
+    })
+    expect(invalid.status).toBe(400)
+
+    const saved = await fetch(`${srv.base}/api/control/backup/schedule`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({
+        enabled: true,
+        intervalHours: 6,
+        retention: 5,
+        webdav: {
+          url: 'https://dav.example.test',
+          username: 'u',
+          password: 'secret-password',
+        },
+      }),
+    })
+    expect(saved.status).toBe(200)
+    const savedBody = await saved.json()
+    expect(savedBody).toMatchObject({
+      enabled: true,
+      intervalHours: 6,
+      retention: 5,
+    })
+    expect(JSON.stringify(savedBody)).not.toContain('secret-password')
+
+    const busySpy = vi
+      .spyOn(backupScheduler, 'configure')
+      .mockRejectedValueOnce(new BackupBusyError())
+    const conflict = await fetch(`${srv.base}/api/control/backup/schedule`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ enabled: false }),
+    })
+    expect(conflict.status).toBe(409)
+    busySpy.mockRestore()
+
+    const disabled = await fetch(`${srv.base}/api/control/backup/schedule`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({ enabled: false }),
+    })
+    expect(disabled.status).toBe(200)
+    expect(await disabled.json()).toMatchObject({ enabled: false })
+  })
 })
 
 describe('createControlRouter — runtime config viewer', () => {

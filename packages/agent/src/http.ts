@@ -1,5 +1,6 @@
 import type { ConfigPatchV1 } from '@metacubexd/config-editor'
 import type { App, H3Event } from 'h3'
+import type { BackupScheduler } from './backup-scheduler'
 import type { ProfileConfigEditor } from './profile-editor'
 import type {
   KernelLogLine,
@@ -31,6 +32,13 @@ import {
   setResponseHeader,
   setResponseStatus,
 } from 'h3'
+import {
+  BackupBusyError,
+  backupPath,
+  buildBackup,
+  isHistoryName,
+  validBackupPlan,
+} from './backup-scheduler'
 import { fetchGeoAssets } from './kernel/geo'
 import { ConfigPatchConflictError } from './merge'
 import {
@@ -39,9 +47,8 @@ import {
 } from './profile-editor'
 import { SubscriptionFetchError } from './profiles'
 import { TunPreconditionError } from './tun'
-import { createWebdavClient as defaultCreateWebdavClient } from './webdav'
 
-const BACKUP_FILENAME = 'metacubexd-backup.json'
+import { createWebdavClient as defaultCreateWebdavClient } from './webdav'
 
 async function withSubscriptionHttpError<T>(
   action: () => Promise<T>,
@@ -80,6 +87,7 @@ export interface ControlRouterDeps {
   kernelManager?: KernelManager // kernel version mgmt; capability-gated
   tunController?: TunController // TUN mode controller; capability-gated
   geoFetch?: typeof fetch // override for tests; defaults to global fetch
+  backupScheduler?: BackupScheduler
   createWebdavClient?: typeof defaultCreateWebdavClient // override for tests
   readFile?: typeof defaultReadFile // override for tests; defaults to fs/promises readFile
 }
@@ -108,6 +116,7 @@ export function createControlRouter(deps: ControlRouterDeps): App {
     kernelManager,
     tunController,
     geoFetch,
+    backupScheduler,
     createWebdavClient = defaultCreateWebdavClient,
     readFile = defaultReadFile,
   } = deps
@@ -561,11 +570,40 @@ export function createControlRouter(deps: ControlRouterDeps): App {
   )
 
   // ---- WebDAV backup / restore (always available — credentials per-request) ----
-  function backupPath(dir?: string): string {
-    if (!dir) return BACKUP_FILENAME
-    let end = dir.length
-    while (end > 0 && dir[end - 1] === '/') end--
-    return `${dir.slice(0, end)}/${BACKUP_FILENAME}`
+  if (backupScheduler && token) {
+    router.get(
+      `${PREFIX}/backup/schedule`,
+      defineEventHandler(() => backupScheduler.status()),
+    )
+    router.put(
+      `${PREFIX}/backup/schedule`,
+      defineEventHandler(async (event) => {
+        const body: unknown = await readBody(event)
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          !('enabled' in body) ||
+          (body.enabled !== false && !validBackupPlan(body))
+        ) {
+          throw createError({
+            statusCode: 400,
+            statusMessage: 'Invalid backup plan',
+          })
+        }
+        try {
+          await backupScheduler.configure(validBackupPlan(body) ? body : null)
+        } catch (err) {
+          if (err instanceof BackupBusyError) {
+            throw createError({
+              statusCode: 409,
+              statusMessage: 'Backup is busy',
+            })
+          }
+          throw err
+        }
+        return backupScheduler.status()
+      }),
+    )
   }
 
   router.post(
@@ -581,28 +619,14 @@ export function createControlRouter(deps: ControlRouterDeps): App {
         username: webdav.username,
         password: webdav.password,
       })
-      // Build a bundle of every profile (meta + raw content).
-      const metas = await profiles.list()
-      const bundleProfiles = await Promise.all(
-        metas.map(async (meta) => ({
-          meta,
-          content: await profiles.read(meta.id),
-        })),
-      )
-      const bundle = {
-        version: 1 as const,
-        profiles: bundleProfiles,
-        ...(body.uiSettings !== undefined
-          ? { uiSettings: body.uiSettings }
-          : {}),
-      }
+      const bundle = await buildBackup(profiles, body.uiSettings)
       // Best-effort directory creation — ignore "already exists" / transient errors
       // so an existing collection doesn't fail the upload.
       if (webdav.dir) {
         await client.mkcol(webdav.dir).catch(() => {})
       }
       const path = backupPath(webdav.dir)
-      await client.put(path, JSON.stringify(bundle))
+      await client.put(path, bundle)
       return { ok: true, path }
     }),
   )
@@ -610,14 +634,26 @@ export function createControlRouter(deps: ControlRouterDeps): App {
   router.post(
     `${PREFIX}/restore`,
     defineEventHandler(async (event) => {
-      const body = (await readBody(event)) as { webdav: WebdavCredentials }
-      const { webdav } = body
+      const body = (await readBody(event)) as {
+        webdav: WebdavCredentials
+        filename?: string
+      }
+      const { webdav, filename } = body
+      if (
+        filename !== undefined &&
+        (typeof filename !== 'string' || !isHistoryName(filename))
+      ) {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Invalid backup filename',
+        })
+      }
       const client = createWebdavClient({
         url: webdav.url,
         username: webdav.username,
         password: webdav.password,
       })
-      const raw = await client.get(backupPath(webdav.dir))
+      const raw = await client.get(backupPath(webdav.dir, filename))
       const bundle = JSON.parse(raw) as {
         version: number
         profiles: Array<{

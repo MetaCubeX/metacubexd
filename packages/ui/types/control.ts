@@ -58,6 +58,7 @@ export type ControlFeature =
   | 'kernel-version'
   | 'geo-assets'
   | 'webdav-backup'
+  | 'scheduled-webdav-backup'
   | 'runtime-config'
   | 'config-sections'
   | 'visual-config-editor'
@@ -150,6 +151,25 @@ export interface WebdavCredentials {
 
 // POST /api/control/backup { webdav, uiSettings? } -> { ok, path }. The agent
 // bundles every profile (meta + content) and the supplied uiSettings object.
+export interface BackupScheduleStatus {
+  enabled: boolean
+  busy: boolean
+  intervalHours: number
+  retention: number
+  nextAt: number | null
+  lastSuccess: number | null
+  lastError: string | null
+  history: string[]
+}
+
+export type BackupScheduleInput = { enabled: false } | {
+  enabled: true
+  intervalHours: number
+  retention: number
+  webdav: WebdavCredentials
+  uiSettings?: unknown
+}
+
 export interface WebdavBackupResult {
   ok: boolean
   path: string
