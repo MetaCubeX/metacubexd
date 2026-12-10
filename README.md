@@ -432,6 +432,33 @@ Schema diagnostics are advisory and never block saving. Activation's
 passes. A **"disable validation"** toggle is available for bleeding-edge mihomo
 keys the bundled schema doesn't know yet.
 
+### DNS settings (desktop / server)
+
+The DNS card on **Config** (under **DNS Query** on narrow screens) edits the Control Agent's active Profile
+when it advertises `visual-config-editor`. Common controls cover resolver lists,
+DNS mode, listening address and toggles; **Complete DNS section (YAML)** also
+edits policies, fallback filters and additional DNS fields without dropping
+unexposed fields. Omitted values remain unset rather than being replaced with
+guessed defaults.
+
+**Review changes** shows the composed DNS section after enabled merge and script
+Profiles. **Validate and apply** uses the existing Profile editor's revision-aware
+patch, kernel validation and restart flow. Remote Profile edits are stored in
+managed local overrides. A conflict or failed validation leaves the draft visible
+and does not report success. Applying restarts the managed Kernel and can
+interrupt connections.
+
+The separate **Kernel configuration file · DNS** view reads the managed Kernel's
+startup file when `runtime-config` is available. It is not a readout of implicit
+defaults or live in-memory DNS state. Refreshing it does not replace unsaved
+edits. Resolver URLs may contain credentials; do not share them in screenshots.
+
+A Hosted Panel connected only to the standard Mihomo Clash API cannot read or
+patch DNS through `/configs`. It shows an explicit capability message instead of
+inventing `fake-ip` or reporting a successful DNS save. Edit and reload Mihomo's
+configuration file in that Runtime Form, or use a managed Desktop App or
+All-in-One Server for the editor above.
+
 ### Kernel versions and custom binaries
 
 Both the desktop app and the server bundle a pinned mihomo release. The current
