@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {MobileNavReselectDetail} from '~/constants';
+import type { MobileNavReselectDetail } from '~/constants'
 import {
   IconChartAreaLine,
   IconFileStack,
@@ -12,11 +12,7 @@ import {
   IconSettings,
   IconX,
 } from '@tabler/icons-vue'
-import {
-  MOBILE_NAV_RESELECT_EVENT,
-  
-  ROUTES
-} from '~/constants'
+import { MOBILE_NAV_RESELECT_EVENT, ROUTES } from '~/constants'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -107,7 +103,7 @@ onMounted(() => {
   <Transition name="slide-up">
     <div
       v-if="popupOpen"
-      class="fixed inset-x-0 bottom-[4.5rem] z-50 mx-auto w-max lg:hidden"
+      class="fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 mx-auto w-max lg:hidden"
     >
       <div
         class="mx-auto flex w-max flex-col overflow-hidden rounded-2xl shadow-xl backdrop-blur-[16px]"
@@ -144,13 +140,13 @@ onMounted(() => {
   <!-- Bottom nav bar -->
   <nav
     aria-label="Mobile bottom navigation"
-    class="fixed inset-x-0 bottom-0 z-50 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:hidden"
+    class="fixed inset-x-0 bottom-0 z-50 pb-[env(safe-area-inset-bottom)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:hidden"
     :class="
       isVisible ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0'
     "
   >
     <div
-      class="mx-1 mb-2 overflow-visible rounded-2xl shadow-lg backdrop-blur-[12px] sm:mx-2"
+      class="mx-1 mb-2 overflow-hidden rounded-2xl shadow-lg backdrop-blur-[12px] sm:mx-2"
       :style="{
         border:
           '1px solid color-mix(in oklab, var(--color-base-content) 10%, transparent)',
@@ -158,13 +154,13 @@ onMounted(() => {
           'color-mix(in oklab, var(--color-base-300) 90%, transparent)',
       }"
     >
-      <div class="grid h-16 w-full grid-cols-5">
+      <div class="grid min-h-16 w-full grid-cols-5">
         <!-- Left 2 items: Overview, Proxies -->
         <NuxtLink
           v-for="nav in leftPrimaryItems"
           :key="nav.href"
           :to="nav.href"
-          class="group relative flex flex-col items-center justify-center gap-0.5 no-underline transition-all duration-200 ease-in-out active:scale-90"
+          class="group relative flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 no-underline transition-all duration-200 ease-in-out active:scale-90"
           :class="
             isActive(nav.href)
               ? 'text-primary'
@@ -195,59 +191,71 @@ onMounted(() => {
           <span class="sr-only">{{ `Navigate to ${nav.name}` }}</span>
           <span
             aria-hidden="true"
-            class="relative z-10 truncate px-0.5 text-[9px] font-medium transition-all duration-300 sm:text-[10px]"
+            class="relative z-10 max-w-full truncate text-xs leading-tight font-medium transition-opacity duration-300"
             :class="isActive(nav.href) ? 'opacity-100' : 'opacity-80'"
           >
             {{ nav.name }}
           </span>
         </NuxtLink>
 
-        <!-- Center FAB button -->
-        <div class="relative flex items-center justify-center">
-          <button
-            class="group relative -top-3 flex h-14 w-14 flex-col items-center justify-center rounded-2xl shadow-lg transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-90"
+        <!-- Center More menu button (aligned cleanly inside the dock bar) -->
+        <button
+          type="button"
+          class="group relative flex min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 border-none bg-transparent px-1 py-1.5 transition-all duration-200 ease-in-out active:scale-90"
+          :class="
+            popupOpen || isSecondaryActive
+              ? 'text-primary'
+              : 'text-base-content/60 hover:text-base-content'
+          "
+          aria-label="More menu"
+          aria-haspopup="menu"
+          :aria-expanded="popupOpen"
+          @click="togglePopup"
+        >
+          <!-- Active/open background glow -->
+          <div
+            class="absolute inset-1 rounded-xl transition-all duration-300 ease-in-out"
             :class="
               popupOpen || isSecondaryActive
-                ? 'bg-primary text-primary-content shadow-primary/40'
-                : 'bg-base-content/10 text-base-content hover:bg-base-content/15'
+                ? 'bg-primary/10'
+                : 'bg-transparent group-hover:bg-base-content/5'
             "
-            :style="
+          />
+          <!-- Active indicator pill -->
+          <div
+            class="absolute top-1 h-1 rounded-full bg-primary transition-all duration-300 ease-in-out"
+            :class="
               popupOpen || isSecondaryActive
-                ? 'box-shadow: 0 4px 20px color-mix(in oklab, var(--color-primary) 40%, transparent)'
-                : ''
+                ? 'w-8 opacity-100'
+                : 'w-0 opacity-0'
             "
-            aria-label="More menu"
-            @click="togglePopup"
+          />
+          <div
+            class="relative z-10 flex h-5 w-5 items-center justify-center transition-transform duration-300 ease-in-out group-hover:scale-105"
+            :class="popupOpen || isSecondaryActive ? 'scale-110' : 'scale-100'"
           >
             <Transition name="icon-spin" mode="out-in">
-              <IconX v-if="popupOpen" class="h-6 w-6" />
-              <IconPlus v-else class="h-6 w-6" />
+              <IconX v-if="popupOpen" class="h-5 w-5" />
+              <IconPlus v-else class="h-5 w-5" />
             </Transition>
-            <!-- Indicator dot when a secondary page is active -->
-            <span
-              v-if="isSecondaryActive && !popupOpen"
-              class="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-base-300 bg-primary"
-            />
-          </button>
+          </div>
           <span
             aria-hidden="true"
-            class="absolute bottom-1 text-[9px] font-medium transition-all duration-300 sm:text-[10px]"
+            class="relative z-10 max-w-full truncate text-xs leading-tight font-medium transition-opacity duration-300"
             :class="
-              popupOpen || isSecondaryActive
-                ? 'text-primary opacity-100'
-                : 'text-base-content/60 opacity-80'
+              popupOpen || isSecondaryActive ? 'opacity-100' : 'opacity-80'
             "
           >
             {{ t('more') }}
           </span>
-        </div>
+        </button>
 
         <!-- Right 2 items: Rules, Connections -->
         <NuxtLink
           v-for="nav in rightPrimaryItems"
           :key="nav.href"
           :to="nav.href"
-          class="group relative flex flex-col items-center justify-center gap-0.5 no-underline transition-all duration-200 ease-in-out active:scale-90"
+          class="group relative flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 no-underline transition-all duration-200 ease-in-out active:scale-90"
           :class="
             isActive(nav.href)
               ? 'text-primary'
@@ -278,7 +286,7 @@ onMounted(() => {
           <span class="sr-only">{{ `Navigate to ${nav.name}` }}</span>
           <span
             aria-hidden="true"
-            class="relative z-10 truncate px-0.5 text-[9px] font-medium transition-all duration-300 sm:text-[10px]"
+            class="relative z-10 max-w-full truncate text-xs leading-tight font-medium transition-opacity duration-300"
             :class="isActive(nav.href) ? 'opacity-100' : 'opacity-80'"
           >
             {{ nav.name }}
