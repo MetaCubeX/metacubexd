@@ -1,0 +1,2 @@
+//# allFunctionsCalledOnLoad
+import{En as e,nr as t}from"./CSXkGUnm.js";function n(){let n=t(new Set);return{isBusy:e=>n.has(e),anyBusy:e(()=>n.size>0),run:async(e,t)=>{if(!n.has(e)){n.add(e);try{await t()}finally{n.delete(e)}}}}}export{n as t};
