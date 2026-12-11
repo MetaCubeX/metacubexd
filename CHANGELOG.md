@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.280.0](https://github.com/MetaCubeX/metacubexd/compare/v1.279.1...v1.280.0) (2026-12-11)
+
+
+### Features
+
+* **ui:** support cross-origin credentials for cookie-authenticated backends ([3d34445](https://github.com/MetaCubeX/metacubexd/commit/3d34445df89e239bfb603c5027e27178395b4810)), closes [#2302](https://github.com/MetaCubeX/metacubexd/issues/2302)
+
+
+### Bug Fixes
+
+* **desktop:** load compiled ESM preload bundle index.mjs ([6c1fb23](https://github.com/MetaCubeX/metacubexd/commit/6c1fb23dea9315e029dad5e9fd26f40270b06f8f)), closes [#2306](https://github.com/MetaCubeX/metacubexd/issues/2306)
+* **ui:** keep mobile dock More button within bounds and use rem label sizing ([c99f76a](https://github.com/MetaCubeX/metacubexd/commit/c99f76ad41d3b79cac2d78d0b521b94bdb847d88)), closes [#2299](https://github.com/MetaCubeX/metacubexd/issues/2299)
+
 ## [1.279.1](https://github.com/MetaCubeX/metacubexd/compare/v1.279.0...v1.279.1) (2026-12-10)
 
 
