@@ -195,6 +195,8 @@
   "statusBlocked": "Соединение заблокировано",
   "statusIdle": "Введите ваш бэкенд Mihomo",
   "secretHint": "Оставьте пустым, если у бэкенда нет секрета",
+  "includeCredentials": "Передавать учётные данные (cookie)",
+  "includeCredentialsHint": "Отправлять cookie в кросс-доменных запросах (например, для Authelia). Требуется явный CORS-источник и Access-Control-Allow-Credentials.",
   "connect": "Подключить",
   "connectPrompt": "Подключитесь к вашему бэкенду Mihomo, чтобы начать.",
   "runningMode": "Режим работы",

@@ -195,6 +195,8 @@
   "statusBlocked": "Connection blocked",
   "statusIdle": "Enter your Mihomo backend",
   "secretHint": "Leave empty if your backend has no secret",
+  "includeCredentials": "Include credentials (cookies)",
+  "includeCredentialsHint": "Attach cookies on cross-origin requests (e.g. Authelia). Requires explicit CORS origin and Access-Control-Allow-Credentials.",
   "connect": "Connect",
   "connectPrompt": "Connect to your Mihomo backend to get started.",
   "runningMode": "Running Mode",

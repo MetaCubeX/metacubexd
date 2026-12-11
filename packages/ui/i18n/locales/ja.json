@@ -195,6 +195,8 @@
   "statusBlocked": "接続がブロックされました",
   "statusIdle": "Mihomo バックエンドを入力してください",
   "secretHint": "バックエンドにシークレットがない場合は空欄のままにします",
+  "includeCredentials": "認証情報（Cookie）を送信",
+  "includeCredentialsHint": "クロスオリジンリクエストに Cookie を添付します（Authelia など）。明示的な CORS オリジンと Access-Control-Allow-Credentials が必要です。",
   "connect": "接続",
   "connectPrompt": "Mihomo バックエンドに接続して始めましょう。",
   "runningMode": "実行モード",

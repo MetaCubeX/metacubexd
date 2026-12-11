@@ -237,6 +237,9 @@ export interface Endpoint {
   secret: string
   // Optional friendly label shown instead of the raw URL in endpoint lists
   label?: string
+  // Send cross-origin cookies (`credentials: 'include'`) for backends behind
+  // cookie-based reverse-proxy auth such as Authelia (#2302).
+  includeCredentials?: boolean
 }
 
 export type ProxyWithProvider = Proxy & { provider?: string }

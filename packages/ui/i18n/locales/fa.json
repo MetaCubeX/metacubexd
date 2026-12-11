@@ -195,6 +195,8 @@
   "statusBlocked": "اتصال مسدود شد",
   "statusIdle": "بک‌اند Mihomo خود را وارد کنید",
   "secretHint": "اگر بک‌اند شما رمزی ندارد، خالی بگذارید",
+  "includeCredentials": "ارسال اطلاعات احراز هویت (کوکی‌ها)",
+  "includeCredentialsHint": "کوکی‌ها را در درخواست‌های بین‌مبدأ ارسال می‌کند (مانند Authelia). نیازمند مبدأ CORS مشخص و Access-Control-Allow-Credentials است.",
   "connect": "اتصال",
   "connectPrompt": "برای شروع به بک‌اند Mihomo خود متصل شوید.",
   "runningMode": "حالت اجرا",

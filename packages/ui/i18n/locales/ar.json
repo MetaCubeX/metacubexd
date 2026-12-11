@@ -195,6 +195,8 @@
   "statusBlocked": "الاتصال محظور",
   "statusIdle": "أدخل عنوان خادم Mihomo",
   "secretHint": "اتركه فارغًا إذا كان الخادم لا يستخدم مفتاحًا سريًا",
+  "includeCredentials": "تضمين بيانات الاعتماد (ملفات تعريف الارتباط)",
+  "includeCredentialsHint": "إرفاق ملفات تعريف الارتباط في الطلبات عبر النطاقات (مثل Authelia). يتطلب تحديد أصل CORS صريحًا و Access-Control-Allow-Credentials.",
   "connect": "اتصال",
   "connectPrompt": "اتصل بخادم Mihomo للبدء.",
   "runningMode": "وضع التشغيل",

@@ -248,6 +248,7 @@ export function useRequest(): RequestClient {
     prefix: endpoint.url,
     headers,
     timeout: 5000,
+    ...(endpoint.includeCredentials ? { credentials: 'include' } : {}),
   })
 }
 
@@ -255,37 +256,106 @@ export function useRequest(): RequestClient {
 export type EndpointCheckError =
   'mixed_content' | 'auth_error' | 'network_error' | null
 
-export function checkEndpointAPI(
+export interface EndpointCheckOptions {
+  includeCredentials?: boolean
+}
+
+export interface EndpointCheckResult {
+  error: EndpointCheckError
+  includeCredentials: boolean
+}
+
+function isCrossOriginURL(url: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) return false
+  try {
+    return (
+      new URL(url, window.location.origin).origin !== window.location.origin
+    )
+  } catch {
+    return false
+  }
+}
+
+function classifyEndpointError(url: string, err: unknown): EndpointCheckError {
+  // A rejected secret (Mihomo answers /version with 401) is an auth
+  // problem, not a reachability one — surface it distinctly so the fix
+  // is "check the secret", not "check the URL / is the kernel running".
+  const status = (err as { response?: { status?: number } })?.response?.status
+  if (status === 401 || status === 403) {
+    return 'auth_error'
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    url.startsWith('http://')
+  ) {
+    return 'mixed_content'
+  }
+
+  return 'network_error'
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return (err as { name?: string })?.name === 'TimeoutError'
+}
+
+export async function checkEndpointAPI(
   url: string,
   secret: string,
-): Promise<EndpointCheckError> {
-  return ky
-    .get(url.endsWith('/') ? `${url}version` : `${url}/version`, {
-      headers: secret ? { Authorization: `Bearer ${secret}` } : {},
+  options: EndpointCheckOptions = {},
+): Promise<EndpointCheckResult> {
+  const versionUrl = url.endsWith('/') ? `${url}version` : `${url}/version`
+  const headers = secret ? { Authorization: `Bearer ${secret}` } : {}
+  const probe = (includeCredentials: boolean, disableRetry = false) =>
+    ky.get(versionUrl, {
+      headers,
       timeout: 5000,
+      ...(includeCredentials ? { credentials: 'include' } : {}),
+      ...(disableRetry ? { retry: 0 } : {}),
     })
-    .then(() => null)
-    .catch((err) => {
+
+  if (options.includeCredentials) {
+    try {
+      await probe(true)
+      return { error: null, includeCredentials: true }
+    } catch (err) {
       console.error(err)
-
-      // A rejected secret (Mihomo answers /version with 401) is an auth
-      // problem, not a reachability one — surface it distinctly so the fix
-      // is "check the secret", not "check the URL / is the kernel running".
-      const status = err?.response?.status
-      if (status === 401 || status === 403) {
-        return 'auth_error'
+      return {
+        error: classifyEndpointError(url, err),
+        includeCredentials: true,
       }
+    }
+  }
 
-      if (
-        typeof window !== 'undefined' &&
-        window.location.protocol === 'https:' &&
-        url.startsWith('http://')
-      ) {
-        return 'mixed_content'
+  try {
+    await probe(false)
+    return { error: null, includeCredentials: false }
+  } catch (err) {
+    const error = classifyEndpointError(url, err)
+    // Cross-origin backends protected by cookie-based reverse-proxy auth (e.g.
+    // Authelia) reject requests sent without cookies (401/403 or a 302 redirect
+    // blocked by CORS). Retry once with `credentials: 'include'` so session
+    // cookies attach automatically when the proxy allows credentialed CORS,
+    // without breaking standard Mihomo backends whose default CORS response
+    // omits `Access-Control-Allow-Credentials` (#2302).
+    if (
+      error !== 'mixed_content' &&
+      !isTimeoutError(err) &&
+      isCrossOriginURL(url)
+    ) {
+      try {
+        await probe(true, true)
+        return { error: null, includeCredentials: true }
+      } catch {
+        // Keep the original non-credentialed error so standard Mihomo backends
+        // still surface accurate auth_error / network_error diagnostics.
       }
+    }
 
-      return 'network_error'
-    })
+    console.error(err)
+    return { error, includeCredentials: false }
+  }
 }
 
 export function closeAllConnectionsAPI() {

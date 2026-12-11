@@ -195,6 +195,8 @@
   "statusBlocked": "연결이 차단됨",
   "statusIdle": "Mihomo 백엔드를 입력하세요",
   "secretHint": "백엔드에 시크릿이 없으면 비워 두세요",
+  "includeCredentials": "자격 증명(쿠키) 포함",
+  "includeCredentialsHint": "교차 출처 요청에 쿠키를 포함합니다(예: Authelia). 명시적인 CORS 출처와 Access-Control-Allow-Credentials 설정이 필요합니다.",
   "connect": "연결",
   "connectPrompt": "Mihomo 백엔드에 연결하여 시작하세요.",
   "runningMode": "실행 모드",

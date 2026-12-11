@@ -195,6 +195,8 @@
   "statusBlocked": "连接被阻止",
   "statusIdle": "输入你的 Mihomo 后端",
   "secretHint": "如果后端没有设置 secret，留空即可",
+  "includeCredentials": "携带凭据 (Cookie)",
+  "includeCredentialsHint": "跨域请求时携带 Cookie（如 Authelia 鉴权），需要后端或反向代理配置明确的 CORS 源与 Access-Control-Allow-Credentials。",
   "connect": "连接",
   "connectPrompt": "连接到你的 Mihomo 后端以开始使用。",
   "runningMode": "运行模式",

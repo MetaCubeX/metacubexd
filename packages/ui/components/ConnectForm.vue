@@ -18,7 +18,11 @@ const {
   autoLogin,
 } = useConnect()
 
-const formData = reactive({ url: '', secret: '' })
+const formData = reactive({
+  url: '',
+  secret: '',
+  includeCredentials: false,
+})
 
 // Once the user touches the form, a lucky background default-probe hit must not
 // navigate away from under them.
@@ -101,6 +105,7 @@ defineExpose({
     if (endpoint) {
       formData.url = endpoint.url
       formData.secret = endpoint.secret
+      formData.includeCredentials = Boolean(endpoint.includeCredentials)
     }
     return selectEndpoint(id)
   },
@@ -142,7 +147,11 @@ defineExpose({
 
     <form
       class="flex flex-col gap-5"
-      @submit.prevent="connect(formData.url, formData.secret)"
+      @submit.prevent="
+        connect(formData.url, formData.secret, {
+          includeCredentials: formData.includeCredentials,
+        })
+      "
       @focusin="userEngaged = true"
       @input="onEdit"
     >
@@ -214,6 +223,26 @@ defineExpose({
         />
         <p id="secret-hint" class="text-xs text-base-content/80">
           {{ t('secretHint') }}
+        </p>
+      </div>
+
+      <!-- Cross-origin credentials (cookies) -->
+      <div class="flex flex-col gap-1.5">
+        <label
+          class="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium text-base-content"
+          for="include-credentials"
+        >
+          <span>{{ t('includeCredentials') }}</span>
+          <input
+            id="include-credentials"
+            v-model="formData.includeCredentials"
+            type="checkbox"
+            class="toggle toggle-primary toggle-sm"
+            aria-describedby="include-credentials-hint"
+          />
+        </label>
+        <p id="include-credentials-hint" class="text-xs text-base-content/80">
+          {{ t('includeCredentialsHint') }}
         </p>
       </div>
 
