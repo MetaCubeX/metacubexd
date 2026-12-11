@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.280.1](https://github.com/MetaCubeX/metacubexd/compare/v1.280.0...v1.280.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **agent:** invoke System32 bsdtar explicitly for Windows zip extraction ([9841e62](https://github.com/MetaCubeX/metacubexd/commit/9841e627672f693e15b62525874d29f74f62115e))
+
 ## [1.280.0](https://github.com/MetaCubeX/metacubexd/compare/v1.279.1...v1.280.0) (2026-12-11)
 
 
