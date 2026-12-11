@@ -38,6 +38,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      - name: Verify Windows zip extraction under Git Bash PATH
+        shell: bash
+        run: pnpm --filter @metacubexd/agent test src/kernel/unzip-entry.test.ts
+
       - name: Verify Windows helper installer and service wrapper
         run: pnpm --filter @metacubexd/desktop test src/main/__tests__/helper-elevate.spec.ts src/main/__tests__/helper-installer.spec.ts
 
