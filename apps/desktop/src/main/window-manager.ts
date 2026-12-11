@@ -31,6 +31,10 @@ export interface DesktopWindowManager {
   dispose: () => void
 }
 
+export function resolvePreloadPath(mainDir: string): string {
+  return join(mainDir, '..', 'preload', 'index.mjs')
+}
+
 export function createWindowManager(
   opts: WindowManagerOptions,
 ): DesktopWindowManager {
@@ -130,7 +134,7 @@ export function createWindowManager(
       ...titleBarOptions,
       ...(devIcon ? { icon: devIcon } : {}),
       webPreferences: {
-        preload: join(mainDir, '..', 'preload', 'index.js'),
+        preload: resolvePreloadPath(mainDir),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,

@@ -32,6 +32,12 @@ const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Verify the bundled main-process entry parses cleanly as an ES module (guards
 // against duplicate top-level identifiers when electron-vite injects CJS shims).
 execFileSync(process.execPath, ['--check', join(appDir, 'out/main/index.js')])
+// Verify the ESM preload bundle exists and parses cleanly (Electron requires
+// .mjs for ESM preload scripts when package.json has "type": "module", #2306).
+execFileSync(process.execPath, [
+  '--check',
+  join(appDir, 'out/preload/index.mjs'),
+])
 const config = parse(
   await readFile(join(appDir, 'electron-builder.yml'), 'utf8'),
 )
