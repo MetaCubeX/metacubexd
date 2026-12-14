@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.280.2](https://github.com/MetaCubeX/metacubexd/compare/v1.280.1...v1.280.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ui:** compare pre-release identifiers in ASCII order ([#2309](https://github.com/MetaCubeX/metacubexd/issues/2309)) ([f801608](https://github.com/MetaCubeX/metacubexd/commit/f801608e2b7401722d370440bcdefae2abbe75ce))
+
 ## [1.280.1](https://github.com/MetaCubeX/metacubexd/compare/v1.280.0...v1.280.1) (2026-12-11)
 
 
