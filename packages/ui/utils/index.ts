@@ -61,8 +61,8 @@ function comparePrerelease(a: string, b: string): number {
       // Numeric identifiers always have lower precedence than non-numeric.
       return aIsNum ? -1 : 1
     } else {
-      const cmp = aId.localeCompare(bId)
-      if (cmp !== 0) return cmp > 0 ? 1 : -1
+      // SemVer compares in ASCII order; localeCompare would not.
+      if (aId !== bId) return aId > bId ? 1 : -1
     }
   }
 

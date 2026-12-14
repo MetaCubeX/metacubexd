@@ -339,6 +339,14 @@ describe('utils/index', () => {
       expect(compareVersions('1.0.0-1', '1.0.0-alpha')).toBeLessThan(0)
     })
 
+    it('compares alphabetic pre-release identifiers in ASCII order', () => {
+      // SemVer 11.4.2: uppercase sorts before lowercase, `-` before `_`.
+      expect(compareVersions('1.0.0-Beta', '1.0.0-alpha')).toBeLessThan(0)
+      expect(compareVersions('1.0.0-alpha', '1.0.0-Beta')).toBeGreaterThan(0)
+      expect(compareVersions('1.0.0-A', '1.0.0-a')).toBeLessThan(0)
+      expect(compareVersions('1.0.0-a_b', '1.0.0-a-b')).toBeGreaterThan(0)
+    })
+
     it('keeps the full pre-release string when it contains dashes', () => {
       // `1.0.0-beta-1` vs `1.0.0-beta-2`: the trailing segment must not be
       // dropped (both previously parsed to just "beta" and compared equal).
