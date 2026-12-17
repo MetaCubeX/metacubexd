@@ -1,25 +1,22 @@
 import type {
   KernelControl,
-  KernelState,
   KernelStatus,
   MihomoSupervisor,
   ProfileStore,
 } from '@metacubexd/agent/types'
-import type { DesktopTunController } from './tun-controller'
 import type { TunRuntime } from './tun-runtime'
 
 export interface DesktopKernelFacadeOptions {
   supervisor: MihomoSupervisor
   profiles: ProfileStore
-  tunController: DesktopTunController
-  isTunMode: () => boolean
+  tunRuntime: Pick<
+    TunRuntime,
+    'controller' | 'isTunMode' | 'getHelperState' | 'onStateChange'
+  >
   activeConfigPath: string
 }
 
-export interface DesktopKernelFacade {
-  start: () => Promise<void>
-  stop: () => Promise<void>
-  restart: () => Promise<void>
+export interface DesktopKernelFacade extends KernelControl {
   getTrayState: () => { status: KernelStatus; version?: string }
   activateProfile: (id: string) => Promise<void>
 }
@@ -33,17 +30,32 @@ export interface DesktopKernelFacade {
 export function createDesktopKernelFacade(
   opts: DesktopKernelFacadeOptions,
 ): DesktopKernelFacade {
-  const { supervisor, profiles, tunController, isTunMode, activeConfigPath } =
-    opts
-
-  async function restart(): Promise<void> {
-    await tunController.restart()
-  }
+  const { supervisor, profiles, tunRuntime, activeConfigPath } = opts
+  const { controller: tunController, isTunMode, getHelperState } = tunRuntime
 
   return {
+    async getState() {
+      const helper = await getHelperState()
+      const sidecar = supervisor.getState()
+      if (!helper) return sidecar
+      // Both owners use the managed endpoint. The helper version is the IPC
+      // version, and the sidecar's PID and exit details no longer apply.
+      const { externalController, secret, version } = sidecar
+      return { ...helper, externalController, secret, version }
+    },
+    onStateChange: tunRuntime.onStateChange,
+    recover: () =>
+      tunController.recover(async () => {
+        // Clean the saved profile without parsing the possibly broken runtime
+        // file. resetActive backs that file up verbatim and clears activeId.
+        const id = isTunMode() && (await profiles.getActiveId())
+        if (id) await profiles.setSection(id, 'tun', null)
+        await profiles.resetActive()
+      }),
     async start() {
       if (isTunMode()) {
-        await tunController.restart()
+        if ((await getHelperState())?.status === 'stopped')
+          await tunController.restart()
       } else {
         await supervisor.start()
       }
@@ -56,7 +68,7 @@ export function createDesktopKernelFacade(
       }
       await supervisor.stop()
     },
-    restart,
+    restart: tunController.restart,
     getTrayState() {
       const s = supervisor.getState()
       if (isTunMode()) {
@@ -80,45 +92,7 @@ export function createDesktopKernelFacade(
         }
         throw new Error(validation.message || 'profile validation failed')
       }
-      await restart()
-    },
-  }
-}
-
-/** Route the dashboard through the same kernel owner as the tray. */
-export function createDesktopKernelControl(
-  supervisor: MihomoSupervisor,
-  facade: DesktopKernelFacade,
-  tun: Pick<TunRuntime, 'getHelperState' | 'onStateChange' | 'isTunMode'>,
-): KernelControl {
-  async function getState(): Promise<KernelState> {
-    const helper = await tun.getHelperState()
-    const sidecar = supervisor.getState()
-    if (!helper) return sidecar
-    // The helper uses the same managed endpoint. Its IPC version is not the
-    // Mihomo version, and the old sidecar PID and exit details no longer apply.
-    const { externalController, secret, version } = sidecar
-    return { ...helper, externalController, secret, version }
-  }
-
-  return {
-    getState,
-    onStateChange: tun.onStateChange,
-    async start() {
-      if (!tun.isTunMode()) return supervisor.start()
-      const state = await getState()
-      if (state.status !== 'stopped') return state
-      await facade.start()
-      return getState()
-    },
-    async stop() {
-      await facade.stop()
-      return getState()
-    },
-    async restart() {
-      if (!tun.isTunMode()) return supervisor.restart()
-      await facade.restart()
-      return getState()
+      await tunController.restart()
     },
   }
 }

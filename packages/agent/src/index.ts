@@ -2,7 +2,6 @@ import type { ScriptRunner } from './script'
 import type { CreateSupervisorOptions } from './supervisor'
 import type {
   ControlFeature,
-  KernelControl,
   KernelManager,
   SystemProxyController,
   TunController,
@@ -77,7 +76,6 @@ export type CreateAgentOptions = CreateSupervisorOptions & {
   // worker-backed runner; tests inject a fake to avoid spawning workers.
   scriptRunner?: ScriptRunner
   systemProxy?: SystemProxyController // OS proxy controller; enables 'system-proxy'
-  kernelControl?: () => KernelControl
   kernelManager?: KernelManager // kernel version mgmt; enables 'kernel-version'
   tunController?: TunController // TUN mode controller; enables 'tun'
 }
@@ -100,10 +98,9 @@ export function createAgent(opts: CreateAgentOptions) {
     scriptRunner: opts.scriptRunner ?? createScriptRunner(),
   })
   const supervisor = createSupervisor(opts)
-  const backupScheduler =
-    opts.scheduledBackup && opts.agentToken
-      ? createBackupScheduler({ homeDir: opts.homeDir, profiles })
-      : undefined
+  const backupScheduler = opts.scheduledBackup && opts.agentToken
+    ? createBackupScheduler({ homeDir: opts.homeDir, profiles })
+    : undefined
   const profileEditor = createProfileConfigEditor({
     profiles,
     supervisor,
@@ -155,7 +152,6 @@ export function createAgent(opts: CreateAgentOptions) {
     activeConfigPath: opts.activeConfigPath,
     token: opts.agentToken,
     backupScheduler,
-    kernelControl: opts.kernelControl,
     systemProxy,
     kernelManager,
     tunController,

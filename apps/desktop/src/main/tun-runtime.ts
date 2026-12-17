@@ -413,9 +413,7 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     getHelperState,
     onStateChange(listener) {
       listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
+      return () => listeners.delete(listener)
     },
     isTunMode: () => backend === 'tun',
   }

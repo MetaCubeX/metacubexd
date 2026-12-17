@@ -672,43 +672,45 @@ describe('createControlRouter — profiles + SSE', () => {
     const deps = makeDeps()
     const running = fakeState({ status: 'running' })
     const stopped = fakeState()
-    let notify!: () => void
     const unsubscribe = vi.fn()
     const control = {
       getState: vi.fn(async () => running),
-      start: vi.fn(async () => running),
-      stop: vi.fn(async () => stopped),
-      restart: vi.fn(async () => running),
-      onStateChange(cb: () => void) {
-        notify = cb
-        return unsubscribe
-      },
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+      restart: vi.fn(async () => {}),
+      recover: vi.fn(async () => {}),
+      onStateChange: vi.fn((_listener: () => void) => unsubscribe),
     }
-    const desktop = { ...deps, kernelControl: () => control }
+    const desktop = { ...deps, tunController: makeTunController() }
     srv = await mount(desktop)
+    // Desktop finishes wiring the delegate after createAgent.
+    Object.assign(desktop.tunController, { kernel: control })
     const base = `${srv.base}/api/control/kernel`
     expect(await (await fetch(`${base}/status`)).json()).toEqual(running)
-    for (const action of ['stop', 'start', 'restart'] as const) {
+    for (const action of ['stop', 'start', 'restart', 'recover'] as const) {
+      const expected = action === 'stop' ? stopped : running
+      control.getState.mockResolvedValueOnce(expected)
       const res = await fetch(`${base}/${action}`, { method: 'POST' })
-      expect(await res.json()).toEqual(action === 'stop' ? stopped : running)
+      expect(await res.json()).toEqual(expected)
       expect(control[action]).toHaveBeenCalledOnce()
-      expect(deps.supervisor[action]).not.toHaveBeenCalled()
+      if (action !== 'recover')
+        expect(deps.supervisor[action]).not.toHaveBeenCalled()
     }
+    expect(deps.profiles.resetActive).not.toHaveBeenCalled()
 
     const stream = await fetch(`${base}/logs`)
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
     try {
       expect((await reader.read()).value).toContain('"status":"running"')
-      let resolveOld!: (s: KernelState) => void
-      control.getState.mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveOld = resolve
-        }),
-      )
+      const notify = control.onStateChange.mock.calls[0]![0]
+      // A handoff arrives before the first status request resolves.
+      control.getState
+        .mockResolvedValue(stopped)
+        .mockImplementationOnce(async () => {
+          notify()
+          return running
+        })
       notify()
-      control.getState.mockResolvedValue(stopped)
-      notify()
-      resolveOld(running)
       const frame = (await reader.read()).value!
       expect(frame).toContain('"status":"stopped"')
       expect(frame).not.toContain('"status":"running"')

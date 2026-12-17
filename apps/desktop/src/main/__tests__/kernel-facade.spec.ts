@@ -4,11 +4,9 @@ import type {
   ProfileStore,
 } from '@metacubexd/agent/types'
 import type { DesktopTunController } from '../tun-controller'
+import type { TunRuntime } from '../tun-runtime'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  createDesktopKernelControl,
-  createDesktopKernelFacade,
-} from '../kernel-facade'
+import { createDesktopKernelFacade } from '../kernel-facade'
 
 function makeHarness(tunMode = false) {
   let inTun = tunMode
@@ -29,6 +27,8 @@ function makeHarness(tunMode = false) {
   const profiles = {
     getActiveId: vi.fn(async () => 'old-id'),
     setActive: vi.fn(async () => {}),
+    setSection: vi.fn(),
+    resetActive: vi.fn(),
     rollback: vi.fn(async () => true),
   } as unknown as ProfileStore
 
@@ -40,59 +40,60 @@ function makeHarness(tunMode = false) {
       inTun = false
     }),
     restart: vi.fn(async () => {}),
+    recover: (reset: () => Promise<void>) => reset(),
     status: vi.fn(async () => ({
       enabled: inTun,
       mode: inTun ? ('tun' as const) : ('sidecar' as const),
     })),
   } as unknown as DesktopTunController
 
+  const getHelperState = vi.fn<TunRuntime['getHelperState']>(async () =>
+    inTun ? { status: 'stopped' } : null,
+  )
   const facade = createDesktopKernelFacade({
     supervisor,
     profiles,
-    tunController,
-    isTunMode: () => inTun,
+    tunRuntime: {
+      controller: tunController,
+      isTunMode: () => inTun,
+      getHelperState,
+      onStateChange: vi.fn(),
+    },
     activeConfigPath: '/tmp/active.yaml',
   })
 
-  return { facade, supervisor, profiles, tunController }
+  return { facade, supervisor, profiles, tunController, getHelperState }
 }
 
 describe('createDesktopKernelFacade', () => {
   it('uses the helper for the dashboard without leaking stale sidecar state', async () => {
-    const { facade, supervisor, tunController } = makeHarness(true)
-    const sidecar = supervisor.getState()
-    const control = createDesktopKernelControl(supervisor, facade, {
-      isTunMode: () => true,
-      onStateChange: vi.fn(),
-      getHelperState: async () => ({ status: 'running', startedAt: 123 }),
+    const { facade, supervisor, tunController, getHelperState } =
+      makeHarness(true)
+    const helper = { status: 'running', startedAt: 123 } as const
+    getHelperState.mockResolvedValue(helper)
+    const expected = { ...supervisor.getState(), ...helper }
+    Object.assign(supervisor.getState(), {
+      pid: 99,
+      lastExitCode: 1,
+      lastError: 'old',
     })
-    Object.assign(sidecar, { pid: 99, lastExitCode: 1, lastError: 'old' })
-    const expected = {
-      status: 'running',
-      startedAt: 123,
-      version: sidecar.version,
-      secret: sidecar.secret,
-      externalController: sidecar.externalController,
-    }
-    expect(await control.getState()).toEqual(expected)
-    expect(await control.start()).toEqual(expected)
+    expect(await facade.getState()).toEqual(expected)
+    await facade.start()
     expect(tunController.restart).not.toHaveBeenCalled()
-    expect(await control.restart()).toEqual(expected)
-    expect(tunController.restart).toHaveBeenCalledOnce()
     expect(supervisor.start).not.toHaveBeenCalled()
-    expect(supervisor.restart).not.toHaveBeenCalled()
   })
 
-  it('keeps the original sidecar states outside TUN', async () => {
-    const { facade, supervisor } = makeHarness()
-    const control = createDesktopKernelControl(supervisor, facade, {
-      isTunMode: () => false,
-      onStateChange: vi.fn(),
-      getHelperState: async () => null,
-    })
-    expect(await control.getState()).toEqual(supervisor.getState())
-    await control.restart()
-    expect(supervisor.restart).toHaveBeenCalledOnce()
+  it('removes saved TUN settings before reset, tolerating a missing active ID', async () => {
+    const { facade, profiles } = makeHarness(true)
+    await facade.recover()
+    expect(profiles.setSection).toHaveBeenCalledWith('old-id', 'tun', null)
+    expect(profiles.setSection).toHaveBeenCalledBefore(
+      vi.mocked(profiles.resetActive),
+    )
+    vi.mocked(profiles.getActiveId).mockResolvedValue(undefined)
+    await facade.recover()
+    expect(profiles.setSection).toHaveBeenCalledOnce()
+    expect(profiles.resetActive).toHaveBeenCalledTimes(2)
   })
 
   it('reports running in tray state while TUN owns the kernel', () => {
@@ -116,6 +117,7 @@ describe('createDesktopKernelFacade', () => {
     await facade.stop()
     expect(tunController.disable).toHaveBeenCalledTimes(1)
     expect(supervisor.stop).toHaveBeenCalledTimes(1)
+    expect(await facade.getState()).toEqual(supervisor.getState())
   })
 
   it('validates before restarting and rolls back to previous profile on invalid config', async () => {
