@@ -115,6 +115,79 @@ function makeRuntime(deps: ReturnType<typeof makeDeps>) {
 }
 
 describe('createTunRuntime', () => {
+  it('reads the live helper only while it owns the kernel and signals both handoffs', async () => {
+    const deps = makeDeps()
+    const runtime = makeRuntime(deps)
+    runtime.onStateChange(() => {
+      throw new Error('subscriber disconnected')
+    })
+    const changed = vi.fn()
+    const unsubscribe = runtime.onStateChange(changed)
+    expect(await runtime.getHelperState()).toBeNull()
+    expect(deps.client.status).not.toHaveBeenCalled()
+    await runtime.controller.enable({ stack: 'mixed' })
+    expect(changed).toHaveBeenCalledOnce()
+    vi.mocked(deps.client.status)
+      .mockResolvedValueOnce({
+        type: 'status',
+        ok: true,
+        version: '1',
+        running: true,
+      })
+      .mockResolvedValueOnce({
+        type: 'status',
+        ok: true,
+        version: '1',
+        running: false,
+      })
+    expect(await runtime.getHelperState()).toEqual({
+      status: 'running',
+      startedAt: expect.any(Number),
+    })
+    expect(await runtime.getHelperState()).toEqual({ status: 'stopped' })
+    await runtime.controller.disable()
+    expect(await runtime.getHelperState()).toBeNull()
+    expect(changed).toHaveBeenCalledTimes(3)
+    unsubscribe()
+    await runtime.controller.enable({ stack: 'mixed' })
+    expect(changed).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not send status ahead of an outstanding helper stop', async () => {
+    const deps = makeDeps()
+    const runtime = makeRuntime(deps)
+    await runtime.controller.enable({ stack: 'mixed' })
+    const stopping = runtime.deps.stopKernel()
+    expect(await runtime.getHelperState()).toEqual({ status: 'stopping' })
+    expect(deps.client.status).not.toHaveBeenCalled()
+    await stopping
+    expect(await runtime.getHelperState()).toEqual({ status: 'stopped' })
+  })
+
+  it('reports a failed helper status query without starting a sidecar', async () => {
+    const deps = makeDeps()
+    const runtime = makeRuntime(deps)
+    await runtime.controller.enable({ stack: 'mixed' })
+    vi.mocked(deps.client.status).mockRejectedValue(new Error('unavailable'))
+    expect(await runtime.getHelperState()).toEqual({ status: 'errored' })
+    expect(deps.supervisor.start).not.toHaveBeenCalled()
+  })
+
+  it('discards a late running reply after the helper disconnects', async () => {
+    const deps = makeDeps()
+    const runtime = makeRuntime(deps)
+    await runtime.controller.enable({ stack: 'mixed' })
+    vi.mocked(deps.client.status).mockResolvedValue({
+      type: 'status',
+      ok: true,
+      version: '1',
+      running: true,
+    })
+    const pending = runtime.getHelperState()
+    deps.dropHelper()
+    expect(await pending).toEqual({ status: 'stopped' })
+  })
+
   describe('injectTun / removeTun', () => {
     it('injectTun writes the tun block via setSection("tun", block)', async () => {
       const deps = makeDeps()

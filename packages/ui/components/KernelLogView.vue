@@ -14,7 +14,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  kernelStore.disconnectLogs()
+  // On Desktop, ProtectedResources keeps this stream for kernel state changes.
+  if (!hasFeature('tun')) kernelStore.disconnectLogs()
 })
 
 // Auto-scroll to bottom on new lines (tracks monotonic version so auto-scroll

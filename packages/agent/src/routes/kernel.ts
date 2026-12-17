@@ -9,10 +9,18 @@ export function registerKernelRoutes(
   router: Router,
   deps: Pick<
     ControlRouterDeps,
-    'supervisor' | 'profiles' | 'info' | 'homeDir' | 'geoFetch'
+    | 'supervisor'
+    | 'kernelControl'
+    | 'profiles'
+    | 'info'
+    | 'homeDir'
+    | 'geoFetch'
   >,
 ): void {
   const { supervisor, profiles, info, homeDir, geoFetch } = deps
+
+  // Desktop wires its facade after creating the agent and before serving requests.
+  const kernel = () => deps.kernelControl?.() ?? supervisor
 
   router.get(
     `${CONTROL_PREFIX}/health`,
@@ -25,19 +33,19 @@ export function registerKernelRoutes(
 
   router.get(
     `${CONTROL_PREFIX}/kernel/status`,
-    defineEventHandler((): KernelState => supervisor.getState()),
+    defineEventHandler(() => kernel().getState()),
   )
   router.post(
     `${CONTROL_PREFIX}/kernel/start`,
-    defineEventHandler(() => supervisor.start()),
+    defineEventHandler(() => kernel().start()),
   )
   router.post(
     `${CONTROL_PREFIX}/kernel/stop`,
-    defineEventHandler(() => supervisor.stop()),
+    defineEventHandler(() => kernel().stop()),
   )
   router.post(
     `${CONTROL_PREFIX}/kernel/restart`,
-    defineEventHandler(() => supervisor.restart()),
+    defineEventHandler(() => kernel().restart()),
   )
 
   // Restore the last-known-good Active Config (the .bak snapshot written by the
@@ -50,7 +58,7 @@ export function registerKernelRoutes(
         setResponseStatus(event, 404)
         return { error: 'no backup config to roll back to' }
       }
-      return supervisor.restart()
+      return kernel().restart()
     }),
   )
 
@@ -60,7 +68,7 @@ export function registerKernelRoutes(
     `${CONTROL_PREFIX}/kernel/recover`,
     defineEventHandler(async () => {
       await profiles.resetActive()
-      return supervisor.restart()
+      return kernel().restart()
     }),
   )
 
@@ -76,15 +84,34 @@ export function registerKernelRoutes(
       }
       const onLog = (l: KernelLogLine) =>
         safePush(JSON.stringify({ type: 'log', ...l }))
-      const onState = (s: KernelState) =>
+      const pushState = (s: KernelState) =>
         safePush(JSON.stringify({ type: 'state', ...s }))
+      const control = deps.kernelControl?.()
+      // A slow helper reply must not overwrite a newer handoff or a closed stream.
+      let revision = 0
+      const refresh = () => {
+        const request = ++revision
+        void control?.getState().then(
+          (state) => {
+            if (request === revision) pushState(state)
+          },
+          () => {
+            if (request === revision) void stream.close()
+          },
+        )
+      }
+      const onState = control ? refresh : pushState
+      const unsubscribe = control?.onStateChange(refresh)
       supervisor.on('log', onLog)
       supervisor.on('state', onState)
       stream.onClosed(() => {
+        revision++
+        unsubscribe?.()
         supervisor.off('log', onLog)
         supervisor.off('state', onState)
       })
-      safePush(JSON.stringify({ type: 'state', ...supervisor.getState() }))
+      if (control) refresh()
+      else pushState(supervisor.getState())
       return stream.send()
     }),
   )

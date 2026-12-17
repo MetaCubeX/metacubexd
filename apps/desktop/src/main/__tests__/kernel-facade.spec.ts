@@ -5,7 +5,10 @@ import type {
 } from '@metacubexd/agent/types'
 import type { DesktopTunController } from '../tun-controller'
 import { describe, expect, it, vi } from 'vitest'
-import { createDesktopKernelFacade } from '../kernel-facade'
+import {
+  createDesktopKernelControl,
+  createDesktopKernelFacade,
+} from '../kernel-facade'
 
 function makeHarness(tunMode = false) {
   let inTun = tunMode
@@ -55,6 +58,43 @@ function makeHarness(tunMode = false) {
 }
 
 describe('createDesktopKernelFacade', () => {
+  it('uses the helper for the dashboard without leaking stale sidecar state', async () => {
+    const { facade, supervisor, tunController } = makeHarness(true)
+    const sidecar = supervisor.getState()
+    const control = createDesktopKernelControl(supervisor, facade, {
+      isTunMode: () => true,
+      onStateChange: vi.fn(),
+      getHelperState: async () => ({ status: 'running', startedAt: 123 }),
+    })
+    Object.assign(sidecar, { pid: 99, lastExitCode: 1, lastError: 'old' })
+    const expected = {
+      status: 'running',
+      startedAt: 123,
+      version: sidecar.version,
+      secret: sidecar.secret,
+      externalController: sidecar.externalController,
+    }
+    expect(await control.getState()).toEqual(expected)
+    expect(await control.start()).toEqual(expected)
+    expect(tunController.restart).not.toHaveBeenCalled()
+    expect(await control.restart()).toEqual(expected)
+    expect(tunController.restart).toHaveBeenCalledOnce()
+    expect(supervisor.start).not.toHaveBeenCalled()
+    expect(supervisor.restart).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original sidecar states outside TUN', async () => {
+    const { facade, supervisor } = makeHarness()
+    const control = createDesktopKernelControl(supervisor, facade, {
+      isTunMode: () => false,
+      onStateChange: vi.fn(),
+      getHelperState: async () => null,
+    })
+    expect(await control.getState()).toEqual(supervisor.getState())
+    await control.restart()
+    expect(supervisor.restart).toHaveBeenCalledOnce()
+  })
+
   it('reports running in tray state while TUN owns the kernel', () => {
     const { facade } = makeHarness(true)
     expect(facade.getTrayState()).toEqual({

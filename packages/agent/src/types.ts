@@ -48,6 +48,16 @@ export interface MihomoSupervisor {
   dispose: () => Promise<void>
 }
 
+// Desktop can hand the kernel to a privileged helper. Its status is asynchronous
+// and ownership changes need not produce a sidecar supervisor event.
+export interface KernelControl extends Pick<
+  MihomoSupervisor,
+  'start' | 'stop' | 'restart'
+> {
+  getState: () => Promise<KernelState>
+  onStateChange: (listener: () => void) => () => void
+}
+
 // Manages the mihomo kernel binary: enumerate downloaded/bundled versions and
 // switch the active one (download + persist + live swap is the impl's concern).
 export interface KernelManager {

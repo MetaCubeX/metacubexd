@@ -41,6 +41,17 @@ describe('stores/kernel', () => {
     expect(store.state?.pid).toBe(1234)
   })
 
+  it('keeps a TUN handoff received while the initial sidecar status is in flight', async () => {
+    const store = useKernelStore()
+    store.connectLogs()
+    api.getKernelStatus.mockResolvedValue({ status: 'stopped' })
+    const pending = store.fetchStatus()
+    const es = (globalThis as any).__lastEventSource
+    es.emit(JSON.stringify({ type: 'state', ...running }))
+    await pending
+    expect(store.state).toEqual(running)
+  })
+
   it('start/stop/restart store the returned state', async () => {
     api.startKernel.mockResolvedValue(running)
     api.stopKernel.mockResolvedValue({ ...running, status: 'stopped' })

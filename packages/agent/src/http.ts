@@ -4,6 +4,7 @@ import type { BackupScheduler } from './backup-scheduler'
 import type { AgentInfo } from './index'
 import type { ProfileConfigEditor } from './profile-editor'
 import type {
+  KernelControl,
   KernelManager,
   MihomoSupervisor,
   ProfileStore,
@@ -38,6 +39,7 @@ export interface ControlRouterDeps {
   token?: string
   backupScheduler?: BackupScheduler
   systemProxy?: SystemProxyController // OS proxy controller; capability-gated
+  kernelControl?: () => KernelControl
   kernelManager?: KernelManager // kernel version mgmt; capability-gated
   tunController?: TunController // TUN mode controller; capability-gated
   geoFetch?: typeof fetch // override for tests; defaults to global fetch

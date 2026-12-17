@@ -19,7 +19,10 @@ export const useKernelStore = defineStore('kernel', () => {
   let es: EventSource | null = null
 
   const fetchStatus = async () => {
-    state.value = await useControlApi().getKernelStatus()
+    // A handoff can arrive on the stream before the initial HTTP request returns.
+    const previous = state.value
+    const current = await useControlApi().getKernelStatus()
+    if (state.value === previous) state.value = current
   }
   const start = async () => {
     state.value = await useControlApi().startKernel()

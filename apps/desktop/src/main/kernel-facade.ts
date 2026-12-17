@@ -1,9 +1,12 @@
 import type {
+  KernelControl,
+  KernelState,
   KernelStatus,
   MihomoSupervisor,
   ProfileStore,
 } from '@metacubexd/agent/types'
 import type { DesktopTunController } from './tun-controller'
+import type { TunRuntime } from './tun-runtime'
 
 export interface DesktopKernelFacadeOptions {
   supervisor: MihomoSupervisor
@@ -78,6 +81,44 @@ export function createDesktopKernelFacade(
         throw new Error(validation.message || 'profile validation failed')
       }
       await restart()
+    },
+  }
+}
+
+/** Route the dashboard through the same kernel owner as the tray. */
+export function createDesktopKernelControl(
+  supervisor: MihomoSupervisor,
+  facade: DesktopKernelFacade,
+  tun: Pick<TunRuntime, 'getHelperState' | 'onStateChange' | 'isTunMode'>,
+): KernelControl {
+  async function getState(): Promise<KernelState> {
+    const helper = await tun.getHelperState()
+    const sidecar = supervisor.getState()
+    if (!helper) return sidecar
+    // The helper uses the same managed endpoint. Its IPC version is not the
+    // Mihomo version, and the old sidecar PID and exit details no longer apply.
+    const { externalController, secret, version } = sidecar
+    return { ...helper, externalController, secret, version }
+  }
+
+  return {
+    getState,
+    onStateChange: tun.onStateChange,
+    async start() {
+      if (!tun.isTunMode()) return supervisor.start()
+      const state = await getState()
+      if (state.status !== 'stopped') return state
+      await facade.start()
+      return getState()
+    },
+    async stop() {
+      await facade.stop()
+      return getState()
+    },
+    async restart() {
+      if (!tun.isTunMode()) return supervisor.restart()
+      await facade.restart()
+      return getState()
     },
   }
 }

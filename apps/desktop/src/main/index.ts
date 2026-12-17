@@ -1,4 +1,5 @@
 import type {
+  KernelControl,
   KernelManager,
   SystemProxyController,
   TunController,
@@ -55,7 +56,10 @@ import {
   sanitizeHotkeyBindings,
   saveHotkeyBindings,
 } from './hotkeys'
-import { createDesktopKernelFacade } from './kernel-facade'
+import {
+  createDesktopKernelControl,
+  createDesktopKernelFacade,
+} from './kernel-facade'
 import { createKernelManager } from './kernel-manager'
 import { createLogFileSink } from './log-file'
 import { createLoginItemController } from './login-item'
@@ -231,7 +235,9 @@ async function boot(): Promise<AppContext> {
     },
   }
 
+  let kernelControl: KernelControl
   const agent = createAgent({
+    kernelControl: () => kernelControl,
     binaryPath: currentBinaryPath,
     homeDir: paths.homeDir,
     activeConfigPath: paths.activeConfigPath,
@@ -268,6 +274,12 @@ async function boot(): Promise<AppContext> {
     isTunMode: () => tunRuntime.isTunMode(),
     activeConfigPath: paths.activeConfigPath,
   })
+
+  kernelControl = createDesktopKernelControl(
+    agent.supervisor,
+    kernelFacade,
+    tunRuntime,
+  )
 
   realKernelManager = createKernelManager({
     supervisor: agent.supervisor,

@@ -668,6 +668,56 @@ describe('createControlRouter — profiles + SSE', () => {
     },
   )
 
+  it('uses the desktop owner for status, lifecycle actions and live SSE handoffs', async () => {
+    const deps = makeDeps()
+    const running = fakeState({ status: 'running' })
+    const stopped = fakeState()
+    let notify!: () => void
+    const unsubscribe = vi.fn()
+    const control = {
+      getState: vi.fn(async () => running),
+      start: vi.fn(async () => running),
+      stop: vi.fn(async () => stopped),
+      restart: vi.fn(async () => running),
+      onStateChange(cb: () => void) {
+        notify = cb
+        return unsubscribe
+      },
+    }
+    const desktop = { ...deps, kernelControl: () => control }
+    srv = await mount(desktop)
+    const base = `${srv.base}/api/control/kernel`
+    expect(await (await fetch(`${base}/status`)).json()).toEqual(running)
+    for (const action of ['stop', 'start', 'restart'] as const) {
+      const res = await fetch(`${base}/${action}`, { method: 'POST' })
+      expect(await res.json()).toEqual(action === 'stop' ? stopped : running)
+      expect(control[action]).toHaveBeenCalledOnce()
+      expect(deps.supervisor[action]).not.toHaveBeenCalled()
+    }
+
+    const stream = await fetch(`${base}/logs`)
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+    try {
+      expect((await reader.read()).value).toContain('"status":"running"')
+      let resolveOld!: (s: KernelState) => void
+      control.getState.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOld = resolve
+        }),
+      )
+      notify()
+      control.getState.mockResolvedValue(stopped)
+      notify()
+      resolveOld(running)
+      const frame = (await reader.read()).value!
+      expect(frame).toContain('"status":"stopped"')
+      expect(frame).not.toContain('"status":"running"')
+    } finally {
+      await reader.cancel()
+    }
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce())
+  })
+
   it('gET /api/control/kernel/logs streams text/event-stream and pushes a state event', async () => {
     const deps = makeDeps()
     // Capture the registered 'log' callback so we can drive a fake log line.
