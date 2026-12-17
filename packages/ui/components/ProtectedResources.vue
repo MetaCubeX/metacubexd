@@ -22,6 +22,9 @@ watch(
   () => ready.value && hasFeature('kernel-control'),
   (isDesktopKernel) => {
     if (isDesktopKernel) {
+      // TUN can take over from the tray or during auto-restore while the
+      // control page is closed. Follow its state frames for the layout lifetime.
+      if (hasFeature('tun') && hasFeature('logs-sse')) kernelStore.connectLogs()
       kernelStore
         .fetchStatus()
         .catch((err) =>
@@ -46,6 +49,7 @@ watch(
 
 // Disconnect on unmount
 onUnmounted(() => {
+  if (hasFeature('tun')) kernelStore.disconnectLogs()
   disconnect()
 })
 

@@ -48,6 +48,17 @@ export interface MihomoSupervisor {
   dispose: () => Promise<void>
 }
 
+// Desktop can hand the kernel to a privileged helper. Its status is asynchronous
+// and ownership changes need not produce a sidecar supervisor event.
+export interface KernelControl {
+  start: () => Promise<void>
+  stop: () => Promise<void>
+  restart: () => Promise<void>
+  recover: () => Promise<void>
+  getState: () => Promise<KernelState>
+  onStateChange: (listener: () => void) => () => void
+}
+
 // Manages the mihomo kernel binary: enumerate downloaded/bundled versions and
 // switch the active one (download + persist + live swap is the impl's concern).
 export interface KernelManager {
@@ -64,6 +75,7 @@ export interface KernelManager {
 // privilege / process side effect lives behind this interface — the desktop
 // impl injects the real elevation/helper-IPC; tests use a fake.
 export interface TunController {
+  kernel?: KernelControl
   enable: (opts: { stack: string }) => Promise<void>
   disable: () => Promise<void>
   status: () => Promise<{

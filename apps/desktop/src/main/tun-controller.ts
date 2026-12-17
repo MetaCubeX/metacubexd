@@ -79,6 +79,7 @@ export interface TunControllerOptions {
 export interface DesktopTunController extends TunController {
   /** Restart the current owner atomically with respect to user mode changes. */
   restart: () => Promise<void>
+  recover: (reset: () => Promise<void>) => Promise<void>
 }
 
 export function createTunController(
@@ -108,10 +109,11 @@ export function createTunController(
 
   // Shared teardown so uninstall() can reuse the exact disable sequence without
   // depending on `this` through the agent's controller delegate. Idempotent.
-  async function disableImpl(): Promise<void> {
-    if (state.mode === 'sidecar') return
+  async function disableImpl(reset?: () => Promise<void>): Promise<void> {
+    if (state.mode === 'sidecar' && !reset) return
     await stopKernel()
-    await removeTun()
+    // Reset replaces the entire active file. Normal disable edits it in place.
+    await (reset ?? removeTun)()
     await startSidecar()
     state = { enabled: false, mode: 'sidecar' }
     if (persist) await persist(state)
@@ -151,6 +153,7 @@ export function createTunController(
   const controller: DesktopTunController = {
     enable: (options) => transition(() => enableImpl(options)),
     disable: () => transition(disableImpl),
+    recover: (reset) => transition(() => disableImpl(reset)),
     restart: () =>
       transition(async () => {
         if (state.mode === 'tun') {

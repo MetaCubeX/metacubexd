@@ -668,6 +668,58 @@ describe('createControlRouter — profiles + SSE', () => {
     },
   )
 
+  it('uses the desktop owner for status, lifecycle actions and live SSE handoffs', async () => {
+    const deps = makeDeps()
+    const running = fakeState({ status: 'running' })
+    const stopped = fakeState()
+    const unsubscribe = vi.fn()
+    const control = {
+      getState: vi.fn(async () => running),
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+      restart: vi.fn(async () => {}),
+      recover: vi.fn(async () => {}),
+      onStateChange: vi.fn((_listener: () => void) => unsubscribe),
+    }
+    const desktop = { ...deps, tunController: makeTunController() }
+    srv = await mount(desktop)
+    // Desktop finishes wiring the delegate after createAgent.
+    Object.assign(desktop.tunController, { kernel: control })
+    const base = `${srv.base}/api/control/kernel`
+    expect(await (await fetch(`${base}/status`)).json()).toEqual(running)
+    for (const action of ['stop', 'start', 'restart', 'recover'] as const) {
+      const expected = action === 'stop' ? stopped : running
+      control.getState.mockResolvedValueOnce(expected)
+      const res = await fetch(`${base}/${action}`, { method: 'POST' })
+      expect(await res.json()).toEqual(expected)
+      expect(control[action]).toHaveBeenCalledOnce()
+      if (action !== 'recover')
+        expect(deps.supervisor[action]).not.toHaveBeenCalled()
+    }
+    expect(deps.profiles.resetActive).not.toHaveBeenCalled()
+
+    const stream = await fetch(`${base}/logs`)
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+    try {
+      expect((await reader.read()).value).toContain('"status":"running"')
+      const notify = control.onStateChange.mock.calls[0]![0]
+      // A handoff arrives before the first status request resolves.
+      control.getState
+        .mockResolvedValue(stopped)
+        .mockImplementationOnce(async () => {
+          notify()
+          return running
+        })
+      notify()
+      const frame = (await reader.read()).value!
+      expect(frame).toContain('"status":"stopped"')
+      expect(frame).not.toContain('"status":"running"')
+    } finally {
+      await reader.cancel()
+    }
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce())
+  })
+
   it('gET /api/control/kernel/logs streams text/event-stream and pushes a state event', async () => {
     const deps = makeDeps()
     // Capture the registered 'log' callback so we can drive a fake log line.
