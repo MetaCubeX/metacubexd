@@ -1,6 +1,7 @@
 import { buildTunConfig } from '@metacubexd/agent'
 import { describe, expect, it, vi } from 'vitest'
 import { createTunController } from '../tun-controller'
+import { createTunTeardown } from '../tun-teardown'
 
 /**
  * Build a set of recording stubs for every INJECTED dependency. None of these
@@ -243,6 +244,43 @@ describe('createTunController', () => {
       await tun.disable()
 
       expect(deps.persist).toHaveBeenCalledTimes(1)
+      expect(deps.persist).toHaveBeenCalledWith({
+        enabled: false,
+        mode: 'sidecar',
+      })
+    })
+
+    it('queues quit behind a pending enable even while status is still sidecar', async () => {
+      const deps = makeDeps()
+      const tun = createTunController(deps)
+      const teardown = createTunTeardown({ tunController: tun })
+
+      await Promise.all([
+        tun.enable({ stack: 'mixed' }),
+        teardown.recoverNetwork('quit'),
+      ])
+
+      expect(deps.removeTun).toHaveBeenCalledOnce()
+      expect(deps.persist).toHaveBeenCalledOnce()
+      expect(deps.persist).toHaveBeenCalledWith({
+        enabled: true,
+        mode: 'tun',
+        stack: 'mixed',
+      })
+      expect((await tun.status()).mode).toBe('sidecar')
+    })
+
+    it('does not undo a user disable queued just before quit', async () => {
+      const deps = makeDeps()
+      const tun = createTunController(deps)
+      await tun.enable({ stack: 'mixed' })
+      deps.persist.mockClear()
+
+      const teardown = createTunTeardown({ tunController: tun })
+      await Promise.all([tun.disable(), teardown.recoverNetwork('quit')])
+
+      expect(deps.removeTun).toHaveBeenCalledOnce()
+      expect(deps.persist).toHaveBeenCalledOnce()
       expect(deps.persist).toHaveBeenCalledWith({
         enabled: false,
         mode: 'sidecar',

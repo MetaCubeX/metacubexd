@@ -394,7 +394,8 @@ async function shutdownKernel(): Promise<void> {
   ctx?.profileScheduler.stop()
   ctx?.trafficPoller.stop()
   await Promise.race([
-    ctx?.tunTeardown.recoverNetwork() ?? Promise.resolve(),
+    ctx?.tunTeardown.recoverNetwork(isQuitting ? 'quit' : undefined) ??
+      Promise.resolve(),
     new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000)
       timer.unref?.()
