@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.280.4](https://github.com/MetaCubeX/metacubexd/compare/v1.280.3...v1.280.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ui:** hide unset rule statistics timestamps ([#2317](https://github.com/MetaCubeX/metacubexd/issues/2317)) ([695477d](https://github.com/MetaCubeX/metacubexd/commit/695477d773ea5d140658da6f1cb0f9fccd74a614))
+
 ## [1.280.3](https://github.com/MetaCubeX/metacubexd/compare/v1.280.2...v1.280.3) (2026-12-20)
 
 
