@@ -5,7 +5,8 @@ import { TunPreconditionError } from '@metacubexd/agent'
 import { isMap, parseDocument } from 'yaml'
 
 /**
- * Persist TUN edits in both the profile and the file the helper starts with.
+ * A user toggle edits the profile. A kernel restart only needs to switch the
+ * runtime file between the sidecar and the helper.
  * Re-activating the profile here would discard the supervisor's managed API
  * address, secret and ports. Edit the already-composed runtime document so
  * those values, along with merge/script results, survive the handoff.
@@ -13,8 +14,12 @@ import { isMap, parseDocument } from 'yaml'
 export function createTunConfigWriter(opts: {
   profiles: Pick<ProfileStore, 'getActiveId' | 'setSection'>
   activeConfigPath: string
-}): (key: string, value: unknown) => Promise<void> {
-  return async (key, value) => {
+}) {
+  return async (
+    key: string,
+    value: unknown,
+    target: 'profile' | 'runtime' = 'profile',
+  ): Promise<void> => {
     const activeId = await opts.profiles.getActiveId()
     if (!activeId)
       throw new TunPreconditionError('tun: no active profile to edit')
@@ -26,7 +31,8 @@ export function createTunConfigWriter(opts: {
     if (value == null) doc.delete(key)
     else doc.set(key, value)
 
-    await opts.profiles.setSection(activeId, key, value)
+    if (target === 'profile')
+      await opts.profiles.setSection(activeId, key, value)
     const temporary = `${opts.activeConfigPath}.${randomUUID()}.tmp`
     try {
       await writeFile(temporary, doc.toString())
