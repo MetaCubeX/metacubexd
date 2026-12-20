@@ -693,6 +693,15 @@ export function filterRules(
   })
 }
 
+// Rule hit/miss timestamps may be absent or carry zero values (Unix Epoch in a
+// local offset, or Go's zero time). Treat missing, empty, unparseable, and
+// non-positive timestamps as absent for both rendering and sorting.
+export function parseRuleStatTimestamp(value?: string | null): number | null {
+  if (!value) return null
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null
+}
+
 // Non-mutating sort with a stable `index` tiebreak so equal keys keep config
 // order. Missing extra/hitCount/hitAt are coerced safely; never-matched rules
 // sink to the bottom for HIT_AT_DESC.
@@ -726,13 +735,13 @@ export function sortRulesByOrderingType(
           (a.extra?.hitCount ?? 0) - (b.extra?.hitCount ?? 0) || byIndex(a, b)
         )
       case RULES_ORDERING_TYPE.HIT_AT_DESC: {
-        const at = a.extra?.hitAt
-        const bt = b.extra?.hitAt
-        if (!at && !bt) return byIndex(a, b)
-        if (!at) return 1 // never-matched sinks to the bottom
-        if (!bt) return -1
+        const at = parseRuleStatTimestamp(a.extra?.hitAt)
+        const bt = parseRuleStatTimestamp(b.extra?.hitAt)
+        if (at === null && bt === null) return byIndex(a, b)
+        if (at === null) return 1 // never-matched sinks to the bottom
+        if (bt === null) return -1
 
-        return new Date(bt).getTime() - new Date(at).getTime() || byIndex(a, b)
+        return bt - at || byIndex(a, b)
       }
       default:
         return 0 // defensive: unknown stored value -> input order
