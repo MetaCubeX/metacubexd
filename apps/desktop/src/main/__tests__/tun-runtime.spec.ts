@@ -30,7 +30,12 @@ function makeDeps(opts?: { installed?: boolean }) {
       order.push('client.stopKernel')
       return { type: 'stopKernel', ok: true, version: '1' }
     }),
-    status: vi.fn(),
+    status: vi.fn(async () => ({
+      type: 'status',
+      ok: true,
+      version: '1',
+      running: true,
+    })),
     close: vi.fn(async () => {
       order.push('client.close')
     }),
@@ -115,6 +120,63 @@ function makeRuntime(deps: ReturnType<typeof makeDeps>) {
 }
 
 describe('createTunRuntime', () => {
+  it('publishes both handoffs and checks live helper state only in TUN mode', async () => {
+    const deps = makeDeps()
+    const runtime = makeRuntime(deps)
+    runtime.onStateChange(() => {
+      throw new Error('subscriber disconnected')
+    })
+    const changed = vi.fn()
+    const unsubscribe = runtime.onStateChange(changed)
+    expect(await runtime.getHelperState()).toBeNull()
+    expect(deps.client.status).not.toHaveBeenCalled()
+    await runtime.controller.enable({ stack: 'mixed' })
+    expect(changed).toHaveBeenCalledOnce()
+    const status = vi.mocked(deps.client.status)
+    const running = await runtime.getHelperState()
+    expect(running).toEqual({
+      status: 'running',
+      startedAt: expect.any(Number),
+    })
+    status
+      .mockResolvedValueOnce({
+        type: 'status',
+        ok: true,
+        version: '1',
+        running: false,
+      })
+      .mockRejectedValueOnce(new Error('unavailable'))
+    expect(await runtime.getHelperState()).toEqual({ status: 'stopped' })
+    expect(await runtime.getHelperState()).toEqual({ status: 'errored' })
+    expect(deps.supervisor.start).not.toHaveBeenCalled()
+    await runtime.controller.disable()
+    expect(await runtime.getHelperState()).toBeNull()
+    expect(changed).toHaveBeenCalledTimes(3)
+    unsubscribe()
+    await runtime.controller.enable({ stack: 'mixed' })
+    expect(changed).toHaveBeenCalledTimes(3)
+  })
+
+  it('serializes recovery with enable and waits for an acknowledged stop before resetting', async () => {
+    const deps = makeDeps()
+    const { controller, isTunMode } = makeRuntime(deps)
+    const reset = vi.fn(async () => {})
+    vi.mocked(deps.client.stopKernel).mockRejectedValueOnce(new Error('busy'))
+    const enabling = controller.enable({ stack: 'mixed' })
+    await expect(controller.recover(reset)).rejects.toThrow('busy')
+    await enabling
+    expect(reset).not.toHaveBeenCalled()
+    expect(deps.supervisor.start).not.toHaveBeenCalled()
+    expect(isTunMode()).toBe(true)
+
+    await controller.recover(reset)
+    expect(deps.client.close).toHaveBeenCalledBefore(reset)
+    expect(reset).toHaveBeenCalledBefore(deps.supervisor.start)
+    expect(deps.supervisor.start).toHaveBeenCalledOnce()
+    expect(deps.setSection).not.toHaveBeenCalledWith('tun', null)
+    expect(isTunMode()).toBe(false)
+  })
+
   describe('injectTun / removeTun', () => {
     it('injectTun writes the tun block via setSection("tun", block)', async () => {
       const deps = makeDeps()
@@ -451,8 +513,12 @@ describe('createTunRuntime', () => {
       await runtime.deps.startPrivileged()
       deps.order.length = 0
 
-      await runtime.deps.stopKernel()
-
+      const stopping = runtime.deps.stopKernel()
+      // A status reply must not overtake an in-flight stop on the FIFO socket.
+      expect(await runtime.getHelperState()).toEqual({ status: 'stopping' })
+      expect(deps.client.status).not.toHaveBeenCalled()
+      await stopping
+      expect(await runtime.getHelperState()).toEqual({ status: 'stopped' })
       expect(deps.client.stopKernel).toHaveBeenCalledTimes(1)
       expect(deps.supervisor.stop).not.toHaveBeenCalled()
     })
@@ -669,9 +735,10 @@ describe('createTunRuntime', () => {
 
       await runtime.controller.enable({ stack: 'gvisor' })
 
-      // The helper crashes / is killed under us.
+      // A late status reply cannot resurrect a disconnected helper.
+      const pending = runtime.getHelperState()
       deps.dropHelper()
-
+      expect(await pending).toEqual({ status: 'stopped' })
       expect(onHelperDisconnect).toHaveBeenCalledTimes(1)
     })
 

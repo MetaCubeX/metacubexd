@@ -9,10 +9,29 @@ export function registerKernelRoutes(
   router: Router,
   deps: Pick<
     ControlRouterDeps,
-    'supervisor' | 'profiles' | 'info' | 'homeDir' | 'geoFetch'
+    | 'supervisor'
+    | 'tunController'
+    | 'profiles'
+    | 'info'
+    | 'homeDir'
+    | 'geoFetch'
   >,
 ): void {
-  const { supervisor, profiles, info, homeDir, geoFetch } = deps
+  const { supervisor, profiles, info, homeDir, geoFetch, tunController } = deps
+
+  // Desktop wires its facade after creating the agent and before serving requests.
+  async function run(action: 'start' | 'stop' | 'restart' | 'recover') {
+    const kernel = tunController?.kernel
+    if (kernel) {
+      await kernel[action]()
+      return kernel.getState()
+    }
+    if (action === 'recover') {
+      await profiles.resetActive()
+      return supervisor.restart()
+    }
+    return supervisor[action]()
+  }
 
   router.get(
     `${CONTROL_PREFIX}/health`,
@@ -25,20 +44,18 @@ export function registerKernelRoutes(
 
   router.get(
     `${CONTROL_PREFIX}/kernel/status`,
-    defineEventHandler((): KernelState => supervisor.getState()),
+    defineEventHandler(
+      () => tunController?.kernel?.getState() ?? supervisor.getState(),
+    ),
   )
-  router.post(
-    `${CONTROL_PREFIX}/kernel/start`,
-    defineEventHandler(() => supervisor.start()),
-  )
-  router.post(
-    `${CONTROL_PREFIX}/kernel/stop`,
-    defineEventHandler(() => supervisor.stop()),
-  )
-  router.post(
-    `${CONTROL_PREFIX}/kernel/restart`,
-    defineEventHandler(() => supervisor.restart()),
-  )
+  // Recovery restarts on defaults (#2109). Desktop must stop the current
+  // owner before clearing the active profile.
+  for (const action of ['start', 'stop', 'restart', 'recover'] as const) {
+    router.post(
+      `${CONTROL_PREFIX}/kernel/${action}`,
+      defineEventHandler(() => run(action)),
+    )
+  }
 
   // Restore the last-known-good Active Config (the .bak snapshot written by the
   // previous setActive) and restart (#2109). 404 when no backup exists.
@@ -50,17 +67,7 @@ export function registerKernelRoutes(
         setResponseStatus(event, 404)
         return { error: 'no backup config to roll back to' }
       }
-      return supervisor.restart()
-    }),
-  )
-
-  // Reset Active Config to a minimal file, drop activeId, and restart on
-  // Mihomo defaults (#2109).
-  router.post(
-    `${CONTROL_PREFIX}/kernel/recover`,
-    defineEventHandler(async () => {
-      await profiles.resetActive()
-      return supervisor.restart()
+      return run('restart')
     }),
   )
 
@@ -76,15 +83,31 @@ export function registerKernelRoutes(
       }
       const onLog = (l: KernelLogLine) =>
         safePush(JSON.stringify({ type: 'log', ...l }))
-      const onState = (s: KernelState) =>
-        safePush(JSON.stringify({ type: 'state', ...s }))
+      const kernel = tunController?.kernel
+      // A slow helper reply must not overwrite a newer handoff or a closed stream.
+      let revision = 0
+      const onState = async (sidecar?: KernelState) => {
+        const request = ++revision
+        try {
+          const state = kernel
+            ? await kernel.getState()
+            : (sidecar ?? supervisor.getState())
+          if (request === revision)
+            safePush(JSON.stringify({ type: 'state', ...state }))
+        } catch {
+          if (request === revision) void stream.close()
+        }
+      }
+      const unsubscribe = kernel?.onStateChange(onState)
       supervisor.on('log', onLog)
       supervisor.on('state', onState)
       stream.onClosed(() => {
+        revision++
+        unsubscribe?.()
         supervisor.off('log', onLog)
         supervisor.off('state', onState)
       })
-      safePush(JSON.stringify({ type: 'state', ...supervisor.getState() }))
+      void onState()
       return stream.send()
     }),
   )

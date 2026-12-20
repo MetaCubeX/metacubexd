@@ -264,10 +264,11 @@ async function boot(): Promise<AppContext> {
   const kernelFacade = createDesktopKernelFacade({
     supervisor: agent.supervisor,
     profiles: agent.profiles,
-    tunController: tunRuntime.controller,
-    isTunMode: () => tunRuntime.isTunMode(),
+    tunRuntime,
     activeConfigPath: paths.activeConfigPath,
   })
+
+  tunControllerDelegate.kernel = kernelFacade
 
   realKernelManager = createKernelManager({
     supervisor: agent.supervisor,

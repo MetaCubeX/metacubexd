@@ -98,7 +98,14 @@ export interface CreateTunRuntimeOptions {
   onHelperDisconnect?: () => void
 }
 
+type HelperState =
+  | { status: 'running'; startedAt: number }
+  | { status: 'stopping' | 'stopped' | 'errored' }
+
 export interface TunRuntime {
+  /** Null delegates to the sidecar. Ownership alone does not prove liveness. */
+  getHelperState: () => Promise<HelperState | null>
+  onStateChange: (listener: () => void) => () => void
   /**
    * The REAL injected dependencies for createTunController (B-1). Exposed so the
    * tun-controller wiring is unit-testable in isolation; boot() uses
@@ -178,6 +185,37 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
   // A confirmed stop may precede a failed config write/sidecar launch. Retain
   // that acknowledgement so a retry does not require an already-closed client.
   let helperKernelStopped = false
+  let helperStopping = false
+  let startedAt: number
+  const listeners = new Set<() => void>()
+  function notifyStateChange() {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch {
+        // A dashboard subscriber must never interrupt helper teardown or recovery.
+      }
+    }
+  }
+
+  async function getHelperState(): Promise<HelperState | null> {
+    if (backend !== 'tun') return null
+    const owner = client
+    if (!owner || clientDisconnected || helperKernelStopped)
+      return { status: 'stopped' }
+    // Helper IPC matches responses in FIFO order. A synchronous status reply
+    // must not overtake the outstanding asynchronous stop on this socket.
+    if (helperStopping) return { status: 'stopping' }
+    const result = await owner.status().catch(() => null)
+    // A stop, recovery or restart can replace the owner while IPC is pending.
+    if (owner !== client) return getHelperState()
+    if (clientDisconnected || helperKernelStopped) return { status: 'stopped' }
+    if (helperStopping) return { status: 'stopping' }
+    if (!result) return { status: 'errored' }
+    return result.running
+      ? { status: 'running', startedAt }
+      : { status: 'stopped' }
+  }
 
   async function injectTun(tun: Record<string, unknown>): Promise<void> {
     await setSection('tun', tun)
@@ -189,7 +227,10 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
 
   async function startSidecar(): Promise<void> {
     await supervisor.start()
-    backend = 'sidecar'
+    if (backend === 'tun') {
+      backend = 'sidecar'
+      notifyStateChange()
+    }
   }
 
   /**
@@ -267,6 +308,8 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     clientDisconnected = false
     helperKernelStopped = false
     backend = 'tun'
+    startedAt = Date.now()
+    notifyStateChange()
   }
 
   /**
@@ -278,6 +321,7 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
   function handleHelperDisconnect(source: HelperClient): void {
     if (backend !== 'tun' || client !== source) return
     clientDisconnected = true
+    notifyStateChange()
     onHelperDisconnect?.()
   }
 
@@ -289,6 +333,7 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
       if (helperKernelStopped) return
       if (!client) throw new Error('tun-runtime: no helper client to stop')
       const previous = client
+      helperStopping = true
       try {
         if (clientDisconnected) {
           await stopThroughNewConnection()
@@ -305,6 +350,8 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
         }
         helperKernelStopped = true
       } finally {
+        helperStopping = false
+        notifyStateChange()
         if (helperKernelStopped) await previous.close()
       }
       client = null
@@ -363,6 +410,11 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     },
     controller,
     teardown,
+    getHelperState,
+    onStateChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
     isTunMode: () => backend === 'tun',
   }
 }
