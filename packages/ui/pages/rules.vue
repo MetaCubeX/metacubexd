@@ -33,6 +33,7 @@ import {
   filterRules,
   formatTimeFromNow,
   getRuleFacets,
+  parseRuleStatTimestamp,
   sortRulesByOrderingType,
 } from '~/utils'
 
@@ -213,10 +214,15 @@ const providersVirtualizer = useVirtualizer(providersVirtualizerOptions)
 
 // Computed virtual rows with data
 const virtualRulesWithData = computed(() =>
-  rulesVirtualizer.value.getVirtualItems().map((virtualRow) => ({
-    ...virtualRow,
-    data: filteredRules.value[virtualRow.index]!,
-  })),
+  rulesVirtualizer.value.getVirtualItems().map((virtualRow) => {
+    const data = filteredRules.value[virtualRow.index]!
+    return {
+      ...virtualRow,
+      data,
+      hitAt: parseRuleStatTimestamp(data.extra?.hitAt),
+      missAt: parseRuleStatTimestamp(data.extra?.missAt),
+    }
+  }),
 )
 const virtualProvidersWithData = computed(() =>
   providersVirtualizer.value.getVirtualItems().map((virtualRow) => ({
@@ -551,22 +557,20 @@ async function openFullEditor() {
                           {{ item.data.extra?.missCount ?? 0 }}
                         </span>
                         <span
-                          v-if="item.data.extra?.hitAt"
+                          v-if="item.hitAt !== null"
                           class="hidden shrink-0 text-[11px] text-base-content/50 md:inline"
-                          :title="`${t('lastMatchedAt')} ${formatTimeFromNow(item.data.extra.hitAt, locale)}`"
+                          :title="`${t('lastMatchedAt')} ${formatTimeFromNow(item.hitAt, locale)}`"
                         >
                           {{ t('lastMatchedAt') }}
-                          {{ formatTimeFromNow(item.data.extra.hitAt, locale) }}
+                          {{ formatTimeFromNow(item.hitAt, locale) }}
                         </span>
                         <span
-                          v-if="item.data.extra?.missAt"
+                          v-if="item.missAt !== null"
                           class="hidden shrink-0 text-[11px] text-base-content/45 lg:inline"
-                          :title="`${t('lastUnmatchedAt')} ${formatTimeFromNow(item.data.extra.missAt, locale)}`"
+                          :title="`${t('lastUnmatchedAt')} ${formatTimeFromNow(item.missAt, locale)}`"
                         >
                           {{ t('lastUnmatchedAt') }}
-                          {{
-                            formatTimeFromNow(item.data.extra.missAt, locale)
-                          }}
+                          {{ formatTimeFromNow(item.missAt, locale) }}
                         </span>
                       </div>
                     </div>

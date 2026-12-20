@@ -24,6 +24,7 @@ import {
   getTypeFacets,
   isSingBoxVersion,
   parseNodeRegion,
+  parseRuleStatTimestamp,
   randomUUID,
   REGION_OTHER,
   sortProxiesByOrderingType,
@@ -652,6 +653,32 @@ describe('utils/index', () => {
     })
   })
 
+  describe('parseRuleStatTimestamp', () => {
+    it('treats missing, empty, malformed, and non-positive times as absent', () => {
+      expect(parseRuleStatTimestamp()).toBeNull()
+      expect(parseRuleStatTimestamp(null)).toBeNull()
+      expect(parseRuleStatTimestamp('')).toBeNull()
+      expect(parseRuleStatTimestamp('   ')).toBeNull()
+      expect(parseRuleStatTimestamp('not-a-timestamp')).toBeNull()
+      expect(parseRuleStatTimestamp('1970-01-01T00:00:00Z')).toBeNull()
+      expect(parseRuleStatTimestamp('1970-01-01T08:00:00+08:00')).toBeNull()
+      expect(parseRuleStatTimestamp('1969-12-31T23:59:59Z')).toBeNull()
+      expect(parseRuleStatTimestamp('0001-01-01T00:00:00Z')).toBeNull()
+    })
+
+    it('returns epoch milliseconds for valid timestamps', () => {
+      expect(parseRuleStatTimestamp('2024-06-01T00:00:00Z')).toBe(
+        Date.UTC(2024, 5, 1),
+      )
+      expect(parseRuleStatTimestamp('2024-06-01T08:00:00+08:00')).toBe(
+        Date.UTC(2024, 5, 1),
+      )
+      expect(parseRuleStatTimestamp('2024-06-01T12:34:56.123456789Z')).toBe(
+        Date.UTC(2024, 5, 1, 12, 34, 56, 123),
+      )
+    })
+  })
+
   describe('sortRulesByOrderingType', () => {
     it('returns the input untouched for NATURAL order', () => {
       const rules = [mkRule({ index: 2 }), mkRule({ index: 1 })]
@@ -744,6 +771,28 @@ describe('utils/index', () => {
           (r) => r.index,
         ),
       ).toEqual([2, 0, 1, 3])
+    })
+
+    it('groups invalid and missing hit times by index below valid times', () => {
+      // Deliberately shuffled so stable input order cannot satisfy the
+      // index-grouping or equal-time assertions.
+      const rules = [
+        mkRule({ index: 7, extra: { hitAt: '2024-06-01T08:00:00+08:00' } }),
+        mkRule({ index: 8, extra: {} }),
+        mkRule({ index: 4, extra: { hitAt: '1970-01-01T08:00:00+08:00' } }),
+        mkRule({ index: 6, extra: { hitAt: '2024-06-01T00:00:00Z' } }),
+        mkRule({ index: 2, extra: { hitAt: 'not-a-date' } }),
+        mkRule({ index: 0, extra: { hitAt: '2024-01-01T00:00:00Z' } }),
+        mkRule({ index: 5, extra: { hitAt: '' } }),
+        mkRule({ index: 3, extra: { hitAt: '0001-01-01T00:00:00Z' } }),
+        mkRule({ index: 1, extra: undefined }),
+      ]
+
+      expect(
+        sortRulesByOrderingType(rules, RULES_ORDERING_TYPE.HIT_AT_DESC).map(
+          (r) => r.index,
+        ),
+      ).toEqual([6, 7, 0, 1, 2, 3, 4, 5, 8])
     })
 
     it('keeps ascending index order on a tiebreak', () => {
