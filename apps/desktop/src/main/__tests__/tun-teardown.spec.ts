@@ -1,6 +1,11 @@
 import type { TunController } from '@metacubexd/agent/types'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { createTunController } from '../tun-controller'
 import { createTunTeardown } from '../tun-teardown'
+import { readPersistedTunRestoreStack } from '../tun-wiring'
 
 /**
  * Build a fake TunController whose status()/disable() are recording stubs. None
@@ -19,6 +24,39 @@ function fakeTunController(
 }
 
 describe('createTunTeardown', () => {
+  it('tears down on quit but keeps the previous stack for opt-in restore', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcxd-tun-quit-'))
+    const file = join(dir, 'tun-state.json')
+    const removeTun = vi.fn(async () => {})
+    const startSidecar = vi.fn(async () => {})
+    const controller = createTunController({
+      stopKernel: async () => {},
+      injectTun: async () => {},
+      startPrivileged: async () => {},
+      removeTun,
+      startSidecar,
+      persist: (state) => writeFile(file, JSON.stringify(state)),
+    })
+    const teardown = createTunTeardown({ tunController: controller })
+    const notify = vi.fn()
+    try {
+      await controller.enable({ stack: 'gvisor' })
+      await teardown.recoverNetwork('quit')
+      expect(removeTun).toHaveBeenCalledOnce()
+      expect(startSidecar).toHaveBeenCalledOnce()
+      expect((await controller.status()).mode).toBe('sidecar')
+      expect(readPersistedTunRestoreStack(file, true, notify)).toBe('gvisor')
+      expect(readPersistedTunRestoreStack(file, false, notify)).toBeNull()
+
+      // Network recovery must still clear the saved intent.
+      await controller.enable({ stack: 'mixed' })
+      await teardown.recoverNetwork()
+      expect(readPersistedTunRestoreStack(file, true, notify)).toBeNull()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   describe('recoverNetwork()', () => {
     it('disables the controller when status reports tun mode', async () => {
       const tunController = fakeTunController({

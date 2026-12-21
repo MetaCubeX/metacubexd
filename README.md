@@ -258,6 +258,10 @@ app's behalf. Enabling TUN therefore prompts for **administrator authorization**
 the first time (the OS elevation dialog). Activate a profile before enabling
 TUN. The helper persists across sessions, so later enables normally reuse it.
 
+Enable **Restore TUN mode at launch** in the desktop settings to resume the
+last active TUN stack on the next launch with an installed helper. Quitting
+still releases the tunnel. Switching TUN off before quitting cancels restore.
+
 The app waits briefly for the helper to become ready. If an existing helper
 cannot be reached or uses an incompatible protocol, the app attempts one repair;
 this can request administrator authorization again. If activation fails, the

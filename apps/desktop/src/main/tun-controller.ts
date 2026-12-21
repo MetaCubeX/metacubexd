@@ -82,6 +82,8 @@ export interface TunControllerOptions extends TunConfigActions {
  * propagate untouched (no silent swallowing).
  */
 export interface DesktopTunController extends TunController {
+  /** Quitting releases the tunnel without changing the next launch preference. */
+  disable: (reason?: 'quit') => Promise<void>
   /** Restart the current owner atomically with respect to user mode changes. */
   restart: () => Promise<void>
   recover: (reset: () => Promise<void>) => Promise<void>
@@ -113,14 +115,17 @@ export function createTunController(
 
   // Shared teardown so uninstall() can reuse the exact disable sequence without
   // depending on `this` through the agent's controller delegate. Idempotent.
-  async function disableImpl(reset?: () => Promise<void>): Promise<void> {
+  async function disableImpl(
+    reset?: () => Promise<void>,
+    reason?: 'quit',
+  ): Promise<void> {
     if (state.mode === 'sidecar' && !reset) return
     await stopKernel()
     // A restart cleans only the runtime file. Recovery can replace it entirely.
     await (reset ?? removeTun)()
     await startSidecar()
     state = { enabled: false, mode: 'sidecar' }
-    if (persist) await persist(state)
+    if (reason !== 'quit' && persist) await persist(state)
   }
 
   async function enableImpl(
@@ -159,7 +164,7 @@ export function createTunController(
 
   const controller: DesktopTunController = {
     enable: (options) => transition(() => enableImpl(options)),
-    disable: () => transition(disableImpl),
+    disable: (reason) => transition(() => disableImpl(undefined, reason)),
     recover: (reset) => transition(() => disableImpl(reset)),
     restart: () =>
       transition(async () => {
