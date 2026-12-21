@@ -427,6 +427,10 @@ dashboard gains a **profile manager**:
 - **Activate** a profile to compose it, validate it with `mihomo -t`, and restart
   the kernel only after validation succeeds.
 
+During a scheduled refresh, the Desktop App keeps saved TUN edits in your
+Profile. The running Kernel still uses the desktop TUN defaults and the stack
+you selected.
+
 Schema diagnostics are advisory and never block saving. Activation's
 `mihomo -t` check is the final validation, and the kernel restarts only after it
 passes. A **"disable validation"** toggle is available for bleeding-edge mihomo
