@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "إيقاف",
   "profilesAutoUpdateMinutes": "{n} د",
   "profilesAutoUpdateHours": "{n} س",
+  "profilesTunExclusions": "استخدام استثناءات توجيه TUN لهذا الملف الشخصي",
+  "profilesTunExclusionsHint": "تتجاوز العناوين المستثناة نفق TUN. قد تتغير القائمة مع التحديثات. تسري التغييرات عند تشغيل TUN في المرة القادمة.",
   "profilesUpdated": "تم التحديث {time}",
   "profilesActivated": "تم تفعيل ملف الإعداد",
   "profilesActionFailed": "تعذّر تنفيذ الإجراء",

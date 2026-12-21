@@ -129,6 +129,93 @@ describe('tun config handoff', () => {
     })
   })
 
+  it('trusts only composed exclusions, scoped to the active profile', async () => {
+    const tun = buildTunConfig({ stack: 'mixed' })
+    const source = { mtu: 1300, 'route-exclude-address': ['192.0.2.0/24'] }
+    await profiles.setSection(activeId, 'tun', source)
+    const before = await profiles.read(activeId)
+    const ranges = ['2001:db8::/32']
+    await profiles.create({
+      name: 'local overrides',
+      type: 'merge',
+      content: stringify({
+        tun: { 'route-exclude-address': ranges, 'dns-hijack': [] },
+      }),
+    })
+    let enabled = true
+    const validate = vi.fn(async (path: string) => {
+      expect(parse(await readFile(path, 'utf8')).tun).toEqual({
+        ...tun,
+        'route-exclude-address': ranges,
+      })
+      return { valid: true, message: '' }
+    })
+    const write = createTunConfigWriter({
+      profiles,
+      activeConfigPath,
+      validate,
+      routeExclusions: (id) => (id === activeId ? enabled : undefined),
+    })
+    await write('tun', tun)
+    expect(validate).toHaveBeenCalledOnce()
+    expect(await readRuntime()).toEqual({
+      ...runtimeConfig,
+      tun: { ...tun, 'route-exclude-address': ranges },
+    })
+    await write('tun', null)
+    expect(await readRuntime()).not.toHaveProperty('tun')
+    enabled = false
+    await write('tun', tun)
+    expect((await readRuntime()).tun).toEqual(tun)
+    expect(await profiles.read(activeId)).toBe(before)
+    enabled = true
+    const copy = await profiles.duplicate(activeId)
+    await profiles.setActive(copy.id)
+    await write('tun', tun)
+    expect((await readRuntime()).tun).toEqual(tun)
+    expect(validate).toHaveBeenCalledOnce()
+  })
+
+  it('leaves both files intact when validation fails or consent changes', async () => {
+    const source = { 'route-exclude-address': ['192.0.2.0/24'] }
+    await profiles.setSection(activeId, 'tun', source)
+    let enabled = true
+    const validate = vi.fn(async () => ({ valid: false, message: 'invalid' }))
+    const write = createTunConfigWriter({
+      profiles,
+      activeConfigPath,
+      validate,
+      routeExclusions: () => enabled,
+    })
+    const tun = buildTunConfig({ stack: 'mixed' })
+    await expect(write('tun', tun)).rejects.toThrow(TunPreconditionError)
+    validate.mockImplementationOnce(async () => {
+      enabled = false
+      return { valid: true, message: '' }
+    })
+    await expect(write('tun', tun)).rejects.toThrow(TunPreconditionError)
+    expect(await readRuntime()).toEqual(runtimeConfig)
+    expect(await profiles.getSection(activeId, 'tun')).toEqual(source)
+  })
+
+  it('rejects a malformed list before publishing the helper config', async () => {
+    await profiles.setSection(activeId, 'tun', {
+      'route-exclude-address': [false],
+    })
+    const validate = vi.fn()
+    const write = createTunConfigWriter({
+      profiles,
+      activeConfigPath,
+      validate,
+      routeExclusions: () => true,
+    })
+    await expect(
+      write('tun', buildTunConfig({ stack: 'mixed' })),
+    ).rejects.toThrow('expected a list')
+    expect(validate).not.toHaveBeenCalled()
+    expect(await readRuntime()).toEqual(runtimeConfig)
+  })
+
   it('rejects an absent active profile without editing the config', async () => {
     await profiles.resetActive()
     const before = await readFile(activeConfigPath, 'utf8')

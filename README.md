@@ -267,6 +267,18 @@ cannot be reached or uses an incompatible protocol, the app attempts one repair;
 this can request administrator authorization again. If activation fails, the
 app removes the TUN settings and attempts to restart the normal proxy backend.
 
+On the **Profiles** page, turn on **Use this profile’s TUN route exclusions**
+only for a trusted local or remote profile. It is off by default. The next
+time TUN starts, the Desktop App takes only `tun.route-exclude-address` from
+the composed profile and validates the result with the Kernel. Excluded
+addresses bypass TUN. A subscription refresh or local override can change
+the list. The desktop still controls the stack, automatic routing and DNS
+hijacking.
+
+The choice stays on this device. Copies and new imports start with it off.
+Turning the option off takes effect on the next TUN start and leaves the
+saved list intact.
+
 > The helper is installed by an unsigned app. Confirm that you downloaded the
 > app from the official release page before approving its administrator prompt.
 

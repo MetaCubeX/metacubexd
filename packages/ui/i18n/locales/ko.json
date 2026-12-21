@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "꺼짐",
   "profilesAutoUpdateMinutes": "{n}분",
   "profilesAutoUpdateHours": "{n}시간",
+  "profilesTunExclusions": "이 프로필의 TUN 경로 제외 목록 사용",
+  "profilesTunExclusionsHint": "제외된 주소는 TUN을 우회합니다. 업데이트 시 목록이 바뀔 수 있으며 다음 TUN 시작 시 적용됩니다.",
   "profilesUpdated": "{time}에 업데이트됨",
   "profilesActivated": "프로필을 활성화했습니다",
   "profilesActionFailed": "작업에 실패했습니다",

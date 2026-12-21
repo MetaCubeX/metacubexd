@@ -16,6 +16,7 @@ export interface DesktopSettings {
    * whole machine at login is opt-in.
    */
   tunAutoRestore: boolean
+  tunRouteExclusions?: Record<string, boolean>
   /** Live up/down rate in the tray (macOS menu-bar title + tooltip line). */
   showTraySpeed: boolean
 }
@@ -26,9 +27,10 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   showTraySpeed: true,
 }
 
-const SETTING_KEYS = Object.keys(
-  DEFAULT_DESKTOP_SETTINGS,
-) as (keyof DesktopSettings)[]
+const SETTING_KEYS = Object.keys(DEFAULT_DESKTOP_SETTINGS) as Exclude<
+  keyof DesktopSettings,
+  'tunRouteExclusions'
+>[]
 
 /**
  * Read the persisted settings merged over the defaults. Non-boolean values are
@@ -39,14 +41,7 @@ export function loadDesktopSettings(path: string, fs: FsLike): DesktopSettings {
   const result: DesktopSettings = { ...DEFAULT_DESKTOP_SETTINGS }
   if (!fs.existsSync(path)) return result
   try {
-    const parsed = JSON.parse(fs.readFileSync(path)) as unknown
-    if (parsed && typeof parsed === 'object') {
-      const overrides = parsed as Record<string, unknown>
-      for (const key of SETTING_KEYS) {
-        const value = overrides[key]
-        if (typeof value === 'boolean') result[key] = value
-      }
-    }
+    return mergeDesktopSettings(result, JSON.parse(fs.readFileSync(path)))
   } catch {
     /* fall through to defaults on malformed JSON */
   }
@@ -68,6 +63,18 @@ export function mergeDesktopSettings(
     for (const key of SETTING_KEYS) {
       const value = overrides[key]
       if (typeof value === 'boolean') next[key] = value
+    }
+    // Keep consent on this device. Neither subscription YAML nor copied
+    // profiles can grant permission. Each IPC patch updates only its own IDs.
+    const choices = overrides.tunRouteExclusions
+    if (choices && typeof choices === 'object' && !Array.isArray(choices)) {
+      const entries = Object.entries(choices).filter(
+        ([, value]) => typeof value === 'boolean',
+      )
+      next.tunRouteExclusions = {
+        ...current.tunRouteExclusions,
+        ...Object.fromEntries(entries),
+      }
     }
   }
   return next

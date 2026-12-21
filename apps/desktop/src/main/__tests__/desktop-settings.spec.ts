@@ -69,6 +69,26 @@ describe('mergeDesktopSettings', () => {
     expect(next.showTraySpeed).toBe(true)
   })
 
+  it('stores explicit per-profile choices locally and ignores malformed values', () => {
+    const files: Record<string, string> = {}
+    const fs = fakeFs(files)
+    const first = mergeDesktopSettings(DEFAULT_DESKTOP_SETTINGS, {
+      tunRouteExclusions: { alpha: true, invalid: 'true' },
+    })
+    const second = mergeDesktopSettings(first, {
+      tunRouteExclusions: { beta: false },
+    })
+    saveDesktopSettings(PATH, fs, second)
+    expect(loadDesktopSettings(PATH, fs).tunRouteExclusions).toEqual({
+      alpha: true,
+      beta: false,
+    })
+    expect(first.tunRouteExclusions).toEqual({ alpha: true })
+    expect(
+      mergeDesktopSettings(second, { tunRouteExclusions: [true] }),
+    ).toEqual(second)
+  })
+
   it('ignores garbage patches without throwing', () => {
     expect(mergeDesktopSettings(DEFAULT_DESKTOP_SETTINGS, null)).toEqual(
       DEFAULT_DESKTOP_SETTINGS,

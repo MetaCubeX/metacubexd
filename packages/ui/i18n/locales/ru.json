@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "Выкл",
   "profilesAutoUpdateMinutes": "{n} мин",
   "profilesAutoUpdateHours": "{n} ч",
+  "profilesTunExclusions": "Использовать исключения маршрутов TUN из профиля",
+  "profilesTunExclusionsHint": "Исключённые адреса обходят TUN. Обновления могут изменить список. Изменения вступят в силу при следующем запуске TUN.",
   "profilesUpdated": "Обновлено {time}",
   "profilesActivated": "Профиль активирован",
   "profilesActionFailed": "Не удалось выполнить действие",

@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "خاموش",
   "profilesAutoUpdateMinutes": "{n} دقیقه",
   "profilesAutoUpdateHours": "{n} ساعت",
+  "profilesTunExclusions": "استفاده از فهرست مسیرهای مستثنای TUN این نمایه",
+  "profilesTunExclusionsHint": "نشانی‌های مستثنا از TUN عبور نمی‌کنند. به‌روزرسانی‌ها ممکن است فهرست را تغییر دهند. تغییرات در شروع بعدی TUN اعمال می‌شوند.",
   "profilesUpdated": "به‌روزرسانی {time}",
   "profilesActivated": "نمایه فعال شد",
   "profilesActionFailed": "عملیات ناموفق بود",

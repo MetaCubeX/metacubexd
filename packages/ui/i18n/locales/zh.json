@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "关闭",
   "profilesAutoUpdateMinutes": "{n} 分钟",
   "profilesAutoUpdateHours": "{n} 小时",
+  "profilesTunExclusions": "使用此配置的 TUN 路由排除列表",
+  "profilesTunExclusionsHint": "列表中的地址将绕过 TUN。配置更新可能改变列表，下次启动 TUN 时生效。",
   "profilesUpdated": "更新于 {time}",
   "profilesActivated": "配置已激活",
   "profilesActionFailed": "操作失败",
