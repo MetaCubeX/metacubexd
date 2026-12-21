@@ -19,6 +19,8 @@ import { controlErrorMessage } from '~/utils/controlError'
 const { t, locale } = useI18n()
 const router = useRouter()
 const { hasFeature, ready } = useControlInfo()
+const { isDesktop, settings } = useDesktop()
+const routeExclusions = ref<Record<string, boolean>>()
 const kernelStore = useKernelStore()
 const { isShareable, qrSvg } = useShareQr()
 
@@ -83,16 +85,6 @@ const editingText = ref('')
 const validationMessage = ref('')
 const validationOk = ref<boolean | null>(null)
 
-onMounted(() => {
-  if (hasFeature('profiles'))
-    refresh().catch((err) => {
-      console.error('[profiles] initial load failed', err)
-      toast.error(t('profilesActionFailed'), {
-        description: controlErrorMessage(err),
-      })
-    })
-})
-
 // Re-sync the active marker + list when a profile is activated from outside the
 // SPA (tray submenu, AIO scheduler). desktop-sync invalidates vue-query caches,
 // but this list lives in a local ref, so reload it on backend invalidate. A
@@ -107,6 +99,23 @@ const notifyError = (e: unknown) =>
   toast.error(t('profilesActionFailed'), {
     description: controlErrorMessage(e),
   })
+
+// A direct visit can mount before the Control Agent advertises its features.
+watch(
+  ready,
+  (available) => {
+    if (!available || !hasFeature('profiles')) return
+    refresh().catch(notifyError)
+    if (isDesktop && settings && hasFeature('tun'))
+      settings
+        .get()
+        .then((value) => {
+          routeExclusions.value = value.tunRouteExclusions
+        })
+        .catch(notifyError)
+  },
+  { immediate: true },
+)
 
 // Honour prefers-reduced-motion for the one-shot editor scroll: a JS
 // scrollIntoView with an explicit behavior overrides the CSS reduced-motion
@@ -280,6 +289,22 @@ const onRefreshAndApply = (id: string) =>
 // notifying on each refresh (apply stays manual there).
 const UPDATE_INTERVAL_PRESETS = [0, 30, 60, 360, 720, 1440] as const
 
+const onRouteExclusions = (id: string, event: Event) => {
+  const input = event.target as HTMLInputElement
+  return withBusy('tun-exclusions', async () => {
+    if (!settings) return
+    try {
+      const saved = await settings.set({
+        tunRouteExclusions: { [id]: input.checked },
+      })
+      routeExclusions.value = saved.tunRouteExclusions
+    } catch (e) {
+      input.checked = routeExclusions.value?.[id] === true
+      notifyError(e)
+    }
+  })
+}
+
 const onUpdateInterval = (p: ProfileMeta, event: Event) => {
   const minutes = Number((event.target as HTMLSelectElement).value)
   return withBusy(`interval:${p.id}`, async () => {
@@ -411,6 +436,25 @@ const onCopyShareUrl = async () => {
           </p>
 
           <SubscriptionUsageCard :info="p.subscriptionInfo" />
+
+          <label
+            v-if="routeExclusions"
+            class="mt-3 flex cursor-pointer items-center justify-between gap-3"
+          >
+            <span class="flex flex-col gap-0.5">
+              <span class="text-sm">{{ t('profilesTunExclusions') }}</span>
+              <span class="text-xs text-base-content/75">
+                {{ t('profilesTunExclusionsHint') }}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              class="toggle shrink-0 toggle-primary toggle-sm"
+              :checked="routeExclusions[p.id] === true"
+              :disabled="isBusy('tun-exclusions')"
+              @change="onRouteExclusions(p.id, $event)"
+            />
+          </label>
 
           <!-- Auto-update interval (remote only). The AIO server ticks every
                minute and refreshes remote profiles whose interval elapsed; a

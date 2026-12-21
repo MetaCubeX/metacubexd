@@ -26,6 +26,7 @@ export interface BackendInvalidatePayload {
 export interface DesktopSettingsPayload {
   silentUpdateCheck: boolean
   tunAutoRestore: boolean
+  tunRouteExclusions?: Record<string, boolean>
   showTraySpeed: boolean
 }
 

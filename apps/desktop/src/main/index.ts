@@ -257,6 +257,7 @@ async function boot(): Promise<AppContext> {
       supervisor: agent.supervisor,
       profiles: agent.profiles,
       tunAutoRestore: desktopSettings.tunAutoRestore,
+      routeExclusions: (id) => desktopSettings.tunRouteExclusions?.[id],
       notify,
     })
   realTunController = tunRuntime.controller
@@ -692,17 +693,19 @@ if (!app.requestSingleInstanceLock()) {
     registerDesktopIpc({
       ipcMain,
       settings: {
-        get: () => ({ ...desktopSettings }),
+        get: () => ({ tunRouteExclusions: {}, ...desktopSettings }),
         set: (patch) => {
           const next = mergeDesktopSettings(desktopSettings, patch)
           const speedToggled =
             next.showTraySpeed !== desktopSettings.showTraySpeed
-          desktopSettings = next
           try {
             saveDesktopSettings(booted.desktopSettingsPath, fsAdapter, next)
           } catch (err) {
             notify('Failed to save desktop settings', err)
+            if (next.tunRouteExclusions !== desktopSettings.tunRouteExclusions)
+              throw new Error('Failed to save TUN route preferences')
           }
+          desktopSettings = next
           if (speedToggled) {
             if (next.showTraySpeed) {
               booted.trafficPoller.start()

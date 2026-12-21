@@ -80,6 +80,7 @@ export interface DesktopTunWiringOptions {
   supervisor: MihomoSupervisor
   profiles: ProfileStore
   tunAutoRestore: boolean
+  routeExclusions: (id: string) => boolean | undefined
   notify: (title: string, detail: unknown) => void
 }
 
@@ -141,6 +142,8 @@ export function createDesktopTunWiring(opts: DesktopTunWiringOptions) {
       }),
     supervisor,
     setSection: createTunConfigWriter({
+      routeExclusions: opts.routeExclusions,
+      validate: (path) => supervisor.validate(path),
       profiles,
       activeConfigPath,
     }),

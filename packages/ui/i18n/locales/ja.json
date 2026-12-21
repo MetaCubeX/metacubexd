@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "オフ",
   "profilesAutoUpdateMinutes": "{n} 分",
   "profilesAutoUpdateHours": "{n} 時間",
+  "profilesTunExclusions": "このプロファイルの TUN 除外ルートを使用",
+  "profilesTunExclusionsHint": "除外したアドレスは TUN を経由しません。更新でリストが変わる場合があります。次回の TUN 起動時に適用されます。",
   "profilesUpdated": "{time}に更新",
   "profilesActivated": "プロファイルを有効化しました",
   "profilesActionFailed": "操作に失敗しました",

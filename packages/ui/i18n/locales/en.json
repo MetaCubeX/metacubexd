@@ -631,6 +631,8 @@
   "profilesAutoUpdateOff": "Off",
   "profilesAutoUpdateMinutes": "{n} min",
   "profilesAutoUpdateHours": "{n} h",
+  "profilesTunExclusions": "Use this profile’s TUN route exclusions",
+  "profilesTunExclusionsHint": "Excluded addresses bypass TUN. Updates can change the list. Changes apply the next time TUN starts.",
   "profilesUpdated": "Updated {time}",
   "profilesActivated": "Profile activated",
   "profilesActionFailed": "Action failed",

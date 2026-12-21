@@ -15,7 +15,7 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true })
 })
 
-async function fixture() {
+async function fixture(useExclusions?: boolean) {
   const homeDir = await mkdtemp(join(tmpdir(), 'mcxd-desktop-refresh-'))
   directories.push(homeDir)
   const activeConfigPath = join(homeDir, 'config.yaml')
@@ -51,7 +51,12 @@ async function fixture() {
       return state
     }),
   } as unknown as MihomoSupervisor
-  const writeSection = createTunConfigWriter({ profiles, activeConfigPath })
+  const writeSection = createTunConfigWriter({
+    profiles,
+    activeConfigPath,
+    routeExclusions: () => useExclusions,
+    validate: supervisor.validate,
+  })
   const controller = createTunController({
     injectTun: (value) => writeSection('tun', value),
     removeTun: () => writeSection('tun', null),
@@ -157,6 +162,25 @@ describe('desktop scheduled subscription refresh', () => {
       'Subscription updated',
       expect.any(String),
     )
+  })
+
+  it('replaces and drops opted-in routes on refresh without writing an overlay', async () => {
+    const f = await fixture(true)
+    await f.controller.enable({ stack: 'gvisor' })
+    for (const routes of [['192.0.2.0/24'], ['2001:db8::/32'], undefined]) {
+      const content = stringify({ tun: { 'route-exclude-address': routes } })
+      f.setSubscription(content)
+      f.notify.mockClear()
+      await f.tick()
+      expect(f.notify).toHaveBeenCalledWith(
+        'Subscription updated',
+        expect.any(String),
+      )
+      const active = parse(await readFile(f.activeConfigPath, 'utf8'))
+      expect(active.tun['route-exclude-address']).toEqual(routes)
+      expect(await f.profiles.read(f.profile.id)).toBe(content)
+      expect(await f.profiles.list()).toHaveLength(1)
+    }
   })
 
   it('retains the running config and reports a failed validation', async () => {

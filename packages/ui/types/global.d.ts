@@ -9,6 +9,7 @@ export interface DesktopWindowControlsBridge {
 export interface DesktopShellSettingsPayload {
   silentUpdateCheck: boolean
   tunAutoRestore: boolean
+  tunRouteExclusions?: Record<string, boolean>
   showTraySpeed: boolean
 }
 
