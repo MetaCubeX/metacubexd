@@ -89,7 +89,7 @@ catalog:
   # UI uses the TypeScript 6 API alias for vue-tsc and typescript-eslint.
   typescript: ^7.0.2
   uqr: ^0.1.2
-  vite: 8.4.2
+  vite: ^8.4.5
   vitest: ^5.1.2
   vue: ^3.5.47
   vue-router: ^5.7.1
@@ -99,16 +99,7 @@ catalog:
 
 neverBuiltDependencies: []
 
-# overrides MUST live only at the workspace root (pnpm 10/11). This is the
-# merge of OLD package.json#pnpm.overrides + the OLD workspace override.
-# CONFLICT RESOLUTION (see spec §2): the old package.json pinned
-# vite: 8.4.2 in BOTH dependencies and pnpm.overrides, but the old
-# pnpm-workspace.yaml override 'vite: npm:rolldown-vite@latest' WON at install
-# time — the project already runs on rolldown-vite. Keep ONLY rolldown-vite
-# here; drop the 8.0.16 pin. (The 8.0.16 entry survives in the catalog above
-# only as the plain `vite` dependency version for any package that lists it;
-# the override below remaps it to rolldown-vite at resolution time, exactly as
-# today.)
+# overrides MUST live only at the workspace root (pnpm 10/11).
 overrides:
   '@isaacs/brace-expansion': '>=5.0.1'
   '@nuxt/devtools-kit': 3.2.4
@@ -131,9 +122,4 @@ overrides:
   tar: '>=7.5.15'
   'undici@6': ^6.27.0
   'undici@7': ^7.28.0
-  # Pin the exact rolldown-vite version (was '@latest'). @latest is a moving
-  # target — only the lockfile kept a fresh install from pulling a newer pre-1.0
-  # rolldown-vite that could silently change electron-vite's main/helper
-  # bundling. Bump deliberately, as a reviewed change.
-  vite: 'npm:rolldown-vite@7.3.1'
   yaml: '>=2.9.0'
