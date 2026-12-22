@@ -121,7 +121,7 @@ export function createTunController(
   ): Promise<void> {
     if (state.mode === 'sidecar' && !reset) return
     await stopKernel()
-    // A restart cleans only the runtime file. Recovery can replace it entirely.
+    // Recovery can replace the runtime file entirely.
     await (reset ?? removeTun)()
     await startSidecar()
     state = { enabled: false, mode: 'sidecar' }
@@ -130,10 +130,9 @@ export function createTunController(
 
   async function enableImpl(
     { stack }: { stack: string },
-    writer: TunConfigActions = opts,
+    restart?: TunConfigActions,
   ): Promise<void> {
-    // Idempotent: already in TUN -> no redundant stop/inject/relaunch.
-    if (state.mode === 'tun') return
+    if (!restart && state.mode === 'tun') return
 
     // Validate preconditions BEFORE the destructive teardown. injectTun writes
     // the `tun:` block into the ACTIVE profile, so without one the enable was
@@ -142,9 +141,15 @@ export function createTunController(
     // clean no-op the user can recover from.
     if (precheck) await precheck()
 
+    const writer = restart ?? opts
+    const tun = buildTunConfig({ stack })
+    // A restart stays privileged. Starting a temporary sidecar can fail to
+    // rebind the helper's API port on macOS. Prepare the runtime file before
+    // stopping the working kernel so a rejected config leaves it running.
+    if (restart) await writer.injectTun(tun)
     await stopKernel()
     try {
-      await writer.injectTun(buildTunConfig({ stack }))
+      if (!restart) await writer.injectTun(tun)
       await startPrivileged()
     } catch (err) {
       // startPrivileged (elevation / helper install / privileged spawn) or
@@ -155,6 +160,10 @@ export function createTunController(
       // a recovery failure must never mask the original error. (#2149)
       await writer.removeTun().catch(() => {})
       await startSidecar().catch(() => {})
+      if (restart) {
+        state = { enabled: false, mode: 'sidecar' }
+        await persist?.(state).catch(() => {})
+      }
       throw err
     }
 
@@ -170,10 +179,7 @@ export function createTunController(
       transition(async () => {
         if (state.mode === 'tun') {
           const stack = state.stack ?? 'mixed'
-          // Both legs of the handoff must leave the saved profile untouched.
-          const writer = opts.restartConfig ?? opts
-          await disableImpl(writer.removeTun)
-          await enableImpl({ stack }, writer)
+          await enableImpl({ stack }, opts.restartConfig ?? opts)
         } else {
           await stopKernel()
           await startSidecar()

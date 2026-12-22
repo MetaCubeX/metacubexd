@@ -1,8 +1,11 @@
-import type { MihomoSupervisor } from '@metacubexd/agent/types'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildTunConfig, createProfileStore } from '@metacubexd/agent'
+import {
+  buildTunConfig,
+  createProfileStore,
+  createSupervisor,
+} from '@metacubexd/agent'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
 import { createDesktopProfileScheduler } from '../profile-scheduler'
@@ -36,12 +39,20 @@ async function fixture(useExclusions?: boolean) {
   let failPrivileged = false
   let stopGate: Promise<void> | undefined
   const stopReached = vi.fn()
+  const sidecarStarted = vi.fn()
   const state = {
     status: 'running' as const,
     externalController: '127.0.0.1:9090',
     secret: 'managed-secret',
   }
   const supervisor = {
+    ...createSupervisor({
+      homeDir,
+      activeConfigPath,
+      binaryPath: 'unused',
+      mixedPort: 7890,
+      ...state,
+    }),
     getState: () => state,
     validate: vi.fn(async (path: string) => ({
       valid: !(await readFile(path, 'utf8')).includes('bad'),
@@ -51,8 +62,9 @@ async function fixture(useExclusions?: boolean) {
       expect(privileged).toBe(false)
       return state
     }),
-  } as unknown as MihomoSupervisor
+  }
   const writeSection = createTunConfigWriter({
+    withManagedConfig: supervisor.withManagedConfig,
     profiles,
     activeConfigPath,
     routeExclusions: () => useExclusions,
@@ -69,17 +81,11 @@ async function fixture(useExclusions?: boolean) {
       sidecar = false
     },
     startSidecar: async () => {
+      sidecarStarted()
       expect(privileged).toBe(false)
       sidecar = true
-      const current = parse(await readFile(activeConfigPath, 'utf8'))
-      await writeFile(
-        activeConfigPath,
-        stringify({
-          ...current,
-          'external-controller': state.externalController,
-          secret: state.secret,
-        }),
-      )
+      const source = await readFile(activeConfigPath, 'utf8')
+      await writeFile(activeConfigPath, supervisor.withManagedConfig(source))
     },
     startPrivileged: async () => {
       expect(sidecar).toBe(false)
@@ -124,6 +130,7 @@ async function fixture(useExclusions?: boolean) {
       return release
     },
     stopReached,
+    sidecarStarted,
     async tick() {
       scheduler.start()
       timer!()
@@ -200,10 +207,15 @@ describe('desktop scheduled subscription refresh', () => {
   it('restores the active TUN stack without starting a second kernel', async () => {
     const f = await fixture()
     await f.controller.enable({ stack: 'gvisor' })
-    f.setSubscription('mode: global\n')
+    f.stopReached.mockClear()
+    f.setSubscription(
+      'mode: global\nexternal-controller: 127.0.0.1:8181\nport: 7890\nmixed-port: 1234\n',
+    )
     await f.tick()
     expect(f.supervisor.restart).not.toHaveBeenCalled()
     expect(f.isPrivileged()).toBe(true)
+    expect(f.sidecarStarted).not.toHaveBeenCalled()
+    expect(f.stopReached).toHaveBeenCalledOnce()
     expect(await f.controller.status()).toEqual({
       enabled: true,
       mode: 'tun',
@@ -214,9 +226,30 @@ describe('desktop scheduled subscription refresh', () => {
       mode: 'global',
       tun: { enable: true, stack: 'gvisor' },
       secret: 'managed-secret',
+      'external-controller': '127.0.0.1:9090',
+      'mixed-port': 7890,
     })
+    expect(active).not.toHaveProperty('port')
     expect(await f.profiles.getSection(f.profile.id, 'mode')).toBe('global')
     expect(await f.profiles.getSection(f.profile.id, 'secret')).toBeNull()
+  })
+
+  it('leaves the helper running if the managed restart config is rejected', async () => {
+    const f = await fixture()
+    await f.controller.enable({ stack: 'mixed' })
+    f.stopReached.mockClear()
+    f.supervisor.validate.mockImplementation(async (path) => {
+      const config = parse(await readFile(path, 'utf8'))
+      return { valid: config.secret !== 'managed-secret', message: 'invalid' }
+    })
+    await f.tick()
+    expect(f.notify).toHaveBeenCalledWith(
+      'Subscription update failed',
+      'tun: failed to validate runtime config',
+    )
+    expect(f.stopReached).not.toHaveBeenCalled()
+    expect(f.sidecarStarted).not.toHaveBeenCalled()
+    expect(f.isPrivileged()).toBe(true)
   })
 
   it('keeps saved TUN edits separate from a scheduled kernel restart', async () => {
@@ -250,6 +283,7 @@ describe('desktop scheduled subscription refresh', () => {
     await f.tick()
     expect(f.supervisor.restart).not.toHaveBeenCalled()
     expect(f.isPrivileged()).toBe(false)
+    expect(f.sidecarStarted).toHaveBeenCalledOnce()
     expect(await f.controller.status()).toEqual({
       enabled: false,
       mode: 'sidecar',

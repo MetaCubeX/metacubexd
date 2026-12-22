@@ -1,4 +1,5 @@
-import type { MihomoSupervisor, ProfileStore } from '@metacubexd/agent/types'
+import type { createSupervisor } from '@metacubexd/agent'
+import type { ProfileStore } from '@metacubexd/agent/types'
 import type { HelperInstallOptions } from './helper/installer'
 import type { HelperKernelStartOptions } from './helper/server'
 import { exec as nodeExec } from 'node:child_process'
@@ -77,7 +78,7 @@ export interface DesktopTunWiringOptions {
   resourcesPath: string
   appPath: string
   getBinaryPath: () => string
-  supervisor: MihomoSupervisor
+  supervisor: ReturnType<typeof createSupervisor>
   profiles: ProfileStore
   tunAutoRestore: boolean
   routeExclusions: (id: string) => boolean | undefined
@@ -142,6 +143,7 @@ export function createDesktopTunWiring(opts: DesktopTunWiringOptions) {
       }),
     supervisor,
     setSection: createTunConfigWriter({
+      withManagedConfig: supervisor.withManagedConfig,
       routeExclusions: opts.routeExclusions,
       validate: (path) => supervisor.validate(path),
       profiles,
