@@ -8,6 +8,7 @@ import type {
   RuleProvider,
 } from '~/types'
 import ky from 'ky'
+import { updateDashboardServiceWorker } from '~/utils/dashboardUpdate'
 import { useControlApi } from './useControlApi'
 import { useControlInfo } from './useControlInfo'
 import { useMockData } from './useMockData'
@@ -627,7 +628,9 @@ export function useConfigActions() {
     const request = useRequest()
     upgradingUI.value = true
     try {
-      await request.post('upgrade/ui')
+      // Downloading the dashboard can take longer than the default API timeout.
+      await request.post('upgrade/ui', { timeout: false })
+      await updateDashboardServiceWorker()
       return true
     } catch {
       return false
