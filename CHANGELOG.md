@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.281.1](https://github.com/MetaCubeX/metacubexd/compare/v1.281.0...v1.281.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ui:** activate dashboard cache before reloading after upgrade ([#2325](https://github.com/MetaCubeX/metacubexd/issues/2325)) ([4220417](https://github.com/MetaCubeX/metacubexd/commit/4220417a54bd468a1f4a09aa91fd7320225de3cd))
+
 ## [1.281.0](https://github.com/MetaCubeX/metacubexd/compare/v1.280.4...v1.281.0) (2026-12-21)
 
 
