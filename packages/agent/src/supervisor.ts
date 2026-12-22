@@ -53,7 +53,7 @@ const VALIDATE_KILL_GRACE_MS = 5_000
 export function createSupervisor(
   opts: CreateSupervisorOptions,
   deps: SupervisorDeps = {},
-): MihomoSupervisor {
+) {
   const spawn =
     deps.spawn ?? (nodeSpawn as unknown as NonNullable<SupervisorDeps['spawn']>)
   const doFetch = deps.fetch ?? fetch
@@ -249,11 +249,7 @@ export function createSupervisor(
   // A managed mixed port must also be the sole listener on that number: mihomo
   // otherwise keeps the earlier port/socks-port listener and silently reports
   // mixed-port=0 at runtime even though active.yaml still says 7890 (#2136).
-  async function injectClashConfig(): Promise<void> {
-    let existing = ''
-    if (existsSync(opts.activeConfigPath)) {
-      existing = await readFile(opts.activeConfigPath, 'utf8')
-    }
+  function withManagedConfig(existing: string): string {
     const managedKeys = new Set(['external-controller', 'secret', 'mixed-port'])
     const listenerPortKeys = new Set([
       'port',
@@ -286,7 +282,7 @@ export function createSupervisor(
       ...(mixedPort != null ? [`mixed-port: ${mixedPort}`] : []),
       '',
     ].join('\n')
-    await writeFile(opts.activeConfigPath, header + kept)
+    return header + kept
   }
 
   function cancelStabilityReset(): void {
@@ -332,7 +328,10 @@ export function createSupervisor(
     })
 
     try {
-      await injectClashConfig()
+      const existing = existsSync(opts.activeConfigPath)
+        ? await readFile(opts.activeConfigPath, 'utf8')
+        : ''
+      await writeFile(opts.activeConfigPath, withManagedConfig(existing))
     } catch (err) {
       setState({
         status: 'errored',
@@ -563,5 +562,5 @@ export function createSupervisor(
     },
   }
 
-  return supervisor
+  return { ...supervisor, withManagedConfig }
 }

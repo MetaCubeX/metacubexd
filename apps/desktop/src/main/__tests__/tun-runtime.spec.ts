@@ -649,6 +649,20 @@ describe('createTunRuntime', () => {
     })
   })
 
+  it('keeps the helper owner on a rejected stop and retries without a sidecar', async () => {
+    const deps = makeDeps({ installed: true })
+    const runtime = makeRuntime(deps)
+    await runtime.controller.enable({ stack: 'mixed' })
+    vi.mocked(deps.client.stopKernel).mockRejectedValueOnce(new Error('busy'))
+    await expect(runtime.controller.restart()).rejects.toThrow('busy')
+    expect(runtime.isTunMode()).toBe(true)
+    expect(deps.client.close).not.toHaveBeenCalled()
+    await runtime.controller.restart()
+    expect(deps.client.startKernel).toHaveBeenCalledTimes(2)
+    expect(deps.supervisor.start).not.toHaveBeenCalled()
+    expect((await runtime.getHelperState())?.status).toBe('running')
+  })
+
   describe('quit teardown', () => {
     it('teardown() tears down the TUN (back to sidecar) when in tun mode', async () => {
       const deps = makeDeps({ installed: true })

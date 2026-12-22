@@ -12,6 +12,7 @@ import { isMap, parse, parseDocument } from 'yaml'
  * those values, along with merge/script results, survive the handoff.
  */
 export function createTunConfigWriter(opts: {
+  withManagedConfig?: (source: string) => string
   routeExclusions?: (id: string) => boolean | undefined
   validate?: MihomoSupervisor['validate']
   profiles: Pick<ProfileStore, 'getActiveId' | 'setSection' | 'compose'>
@@ -26,6 +27,9 @@ export function createTunConfigWriter(opts: {
     if (!activeId)
       throw new TunPreconditionError('tun: no active profile to edit')
 
+    // A profile activation replaces the runtime file with subscription values.
+    // Restore managed listeners and credentials without spawning a sidecar.
+    const restart = target === 'runtime' && value != null
     const source = await readFile(opts.activeConfigPath, 'utf8')
     const choice = key === 'tun' ? opts.routeExclusions?.(activeId) : undefined
     // Even after opting out, keep the original list available for later.
@@ -56,18 +60,23 @@ export function createTunConfigWriter(opts: {
       await opts.profiles.setSection(activeId, key, value)
     const temporary = `${opts.activeConfigPath}.${randomUUID()}.tmp`
     try {
-      await writeFile(temporary, doc.toString(), { mode: 0o600 })
-      if (choice && value != null) {
+      const yaml = doc.toString()
+      const prepared =
+        restart && opts.withManagedConfig ? opts.withManagedConfig(yaml) : yaml
+      await writeFile(temporary, prepared, { mode: 0o600 })
+      if ((choice || restart) && value != null) {
         // Check the exact file the helper would use, including IPv4/IPv6
         // prefixes, against the installed kernel before publishing it.
         const result = await opts.validate?.(temporary)
         if (!result?.valid)
           throw new TunPreconditionError(
-            'tun: failed to validate profile route exclusions',
+            choice
+              ? 'tun: failed to validate profile route exclusions'
+              : 'tun: failed to validate runtime config',
           )
         if (
           (await opts.profiles.getActiveId()) !== activeId ||
-          !opts.routeExclusions?.(activeId) ||
+          opts.routeExclusions?.(activeId) !== choice ||
           (await readFile(opts.activeConfigPath, 'utf8')) !== source
         )
           throw new TunPreconditionError(
