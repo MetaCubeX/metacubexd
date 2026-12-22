@@ -1,0 +1,1 @@
+import{Ht as e,In as t,rr as n}from"#entry";import{t as r}from"./BiHGcB-t.js";var i=t({setup(){if(r){let t=n({link:[]});e(t);let{webManifest:i}=r;if(i){let{href:e,useCredentials:n}=i;n?t.value.link.push({rel:`manifest`,href:e,crossorigin:`use-credentials`}):t.value.link.push({rel:`manifest`,href:e})}}return()=>null}});export{i as default};
