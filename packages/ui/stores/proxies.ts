@@ -102,11 +102,8 @@ export const useProxiesStore = defineStore('proxies', () => {
     const result = Object.keys(extra).reduce(
       (acc, testUrl) => {
         const data = extra[testUrl]
-        const delay =
-          data?.history?.at(-1)?.delay ??
-          configStore.latencyQualityMap.NOT_CONNECTED
-
-        acc.allTestUrlLatency[testUrl] = delay
+        const delay = data?.history?.at(-1)?.delay
+        if (delay != null) acc.allTestUrlLatency[testUrl] = delay
         acc.allTestUrlLatencyHistory[testUrl] = data?.history
 
         return acc
@@ -122,14 +119,12 @@ export const useProxiesStore = defineStore('proxies', () => {
 
     if (fallbackDefault) {
       const defaultTestUrl = configStore.resolveLatencyTestUrl(proxy.testUrl)
-      const isDefaultTestUrlLatencyExists =
-        defaultTestUrl in result.allTestUrlLatency
-
-      if (!isDefaultTestUrlLatencyExists) {
-        const delay =
-          proxy.history?.at(-1)?.delay ??
-          configStore.latencyQualityMap.NOT_CONNECTED
-        result.allTestUrlLatency[defaultTestUrl] = delay
+      if (!(defaultTestUrl in result.allTestUrlLatencyHistory)) {
+        // Legacy history does not identify its URL. A failed legacy entry
+        // cannot prove that the requested URL was tested.
+        const delay = proxy.history?.at(-1)?.delay
+        if (delay != null && delay > 0)
+          result.allTestUrlLatency[defaultTestUrl] = delay
         result.allTestUrlLatencyHistory[defaultTestUrl] = proxy.history
       }
     }
@@ -141,9 +136,7 @@ export const useProxiesStore = defineStore('proxies', () => {
     configStore.resolveLatencyTestUrl(testUrl)
 
   // First positive (successful) latency among a node's per-test-url readings.
-  // NOT_CONNECTED (0) reads are treated as "no data" and skipped, so a node
-  // that only succeeded under a different test url (e.g. its provider's own
-  // health-check url) still surfaces a value instead of "---".
+  // Used only when there is no sample for the requested URL.
   const findPositiveLatency = (
     latencies: Record<string, number> | undefined,
   ) => {
@@ -171,12 +164,9 @@ export const useProxiesStore = defineStore('proxies', () => {
     const readings: number[] = []
     for (const member of members) {
       const latencies = latencyMap.value[member]
-      const reading = latencies?.[finalTestUrl]
-      if (reading && reading > 0) readings.push(reading)
-      else {
-        const reused = findPositiveLatency(latencies)
-        if (reused) readings.push(reused)
-      }
+      const reading =
+        latencies?.[finalTestUrl] ?? findPositiveLatency(latencies)
+      if (reading != null && reading > 0) readings.push(reading)
     }
     if (!readings.length) return undefined
     return Math.round(readings.reduce((sum, v) => sum + v, 0) / readings.length)
@@ -194,10 +184,7 @@ export const useProxiesStore = defineStore('proxies', () => {
     if (!members?.length) return undefined
     let best: { series: Proxy['history']; delay: number } | undefined
     for (const member of members) {
-      const series = pickLatencyHistory(
-        proxyNodeMap.value[member]?.latencyTestHistory ?? {},
-        finalTestUrl,
-      )
+      const series = pickLatencyHistory(member, finalTestUrl)
       const lastDelay = series?.at(-1)?.delay ?? 0
       if (lastDelay <= 0) continue
       if (!best || lastDelay < best.delay)
@@ -209,17 +196,17 @@ export const useProxiesStore = defineStore('proxies', () => {
   const hasSuccessfulLatency = (history: Proxy['history'] | undefined) =>
     history?.some(({ delay }) => delay > 0) ?? false
 
-  // Successful latency series for the requested url, else any successful
-  // series the node recorded under another url. A non-empty series can still
-  // contain only failed probes (delay 0); treating that as usable makes the
-  // stability bar stay gray while the pill falls back to a provider reading.
-  // If nothing succeeded anywhere, keep the requested failure history so the
-  // UI can still show those attempts.
-  const pickLatencyHistory = (
-    histories: Record<string, Proxy['history'] | undefined>,
-    finalTestUrl: string,
-  ) => {
+  // A recorded failure still belongs to the requested URL. Only reuse a
+  // successful series from elsewhere when we have no URL-specific result.
+  const pickLatencyHistory = (name: string, finalTestUrl: string) => {
+    const histories = proxyNodeMap.value[name]?.latencyTestHistory ?? {}
     const exact = histories[finalTestUrl]
+    if (
+      latencyMap.value[name]?.[finalTestUrl] ===
+      configStore.latencyQualityMap.NOT_CONNECTED
+    ) {
+      return exact ?? []
+    }
     if (hasSuccessfulLatency(exact)) return exact
     for (const series of Object.values(histories)) {
       if (hasSuccessfulLatency(series)) return series
@@ -293,10 +280,9 @@ export const useProxiesStore = defineStore('proxies', () => {
 
     const nextLatencyMap = { ...latencyMap.value }
     nodeSet.forEach((nodeName) => {
-      nextLatencyMap[nodeName] = {
-        ...(nextLatencyMap[nodeName] || {}),
-        [finalTestUrl]: configStore.latencyQualityMap.NOT_CONNECTED,
-      }
+      const readings = { ...nextLatencyMap[nodeName] }
+      delete readings[finalTestUrl]
+      nextLatencyMap[nodeName] = readings
     })
     latencyMap.value = nextLatencyMap
   }
@@ -588,23 +574,14 @@ export const useProxiesStore = defineStore('proxies', () => {
     const nodeLatencies = latencyMapValue[nowName]
     const groupLatencies = latencyMapValue[name]
 
-    // A successful reading for the requested test url always wins.
-    const direct = nodeLatencies?.[finalTestUrl]
-    if (direct) return direct
-    const groupDirect = groupLatencies?.[finalTestUrl]
-    if (groupDirect) return groupDirect
-
-    // The requested url has no successful reading — either the key is missing,
-    // or it's present but NOT_CONNECTED (0). The latter happens when a node was
-    // only ever health-checked under its provider's own test url: the proxies
-    // view queries the global url and would otherwise show "---" forever even
-    // though a real measurement exists. Reuse any successful reading instead.
-    const reused =
-      findPositiveLatency(nodeLatencies) ?? findPositiveLatency(groupLatencies)
-    if (reused != null) return reused
-
-    // Nothing succeeded anywhere — surface NOT_CONNECTED so the pill shows "---".
-    return direct ?? groupDirect ?? configStore.latencyQualityMap.NOT_CONNECTED
+    // Distinguish a recorded zero from a missing URL before falling back.
+    return (
+      nodeLatencies?.[finalTestUrl] ??
+      groupLatencies?.[finalTestUrl] ??
+      findPositiveLatency(nodeLatencies) ??
+      findPositiveLatency(groupLatencies) ??
+      configStore.latencyQualityMap.NOT_CONNECTED
+    )
   }
 
   // Get latency history by name
@@ -618,21 +595,13 @@ export const useProxiesStore = defineStore('proxies', () => {
       // bar blank. Load-balance has no selected member — use the best member's.
       if (isLoadBalance(name))
         return loadBalanceHistory(name, finalTestUrl) ?? []
-      const member = proxyNodeMap.value[getNowProxyNodeName(name)]
-      return (
-        pickLatencyHistory(member?.latencyTestHistory ?? {}, finalTestUrl) ?? []
-      )
+      return pickLatencyHistory(getNowProxyNodeName(name), finalTestUrl) ?? []
     }
     const nowProxyNodeName = getNowProxyNodeName(name)
-    const nowHistories =
-      proxyNodeMap.value[nowProxyNodeName]?.latencyTestHistory || {}
-    const proxyHistories = proxyNodeMap.value[name]?.latencyTestHistory || {}
 
-    // Prefer the requested url's series; otherwise reuse any non-empty series
-    // the node recorded under another url so the bar mirrors getLatencyByName.
     return (
-      pickLatencyHistory(nowHistories, finalTestUrl) ??
-      pickLatencyHistory(proxyHistories, finalTestUrl) ??
+      pickLatencyHistory(nowProxyNodeName, finalTestUrl) ??
+      pickLatencyHistory(name, finalTestUrl) ??
       []
     )
   }
