@@ -642,6 +642,75 @@ describe('stores/proxies latency state', () => {
     ])
   })
 
+  it.each([
+    { sample: 'missing', requested: undefined, expected: 47 },
+    { sample: 'empty', requested: [], expected: 47 },
+    { sample: 'failed', requested: [0], expected: 0 },
+    { sample: 'latest failed', requested: [36, 0], expected: 0 },
+  ])(
+    'keeps a $sample URL-specific sample distinct from the provider reading',
+    async ({ requested, expected }) => {
+      const store = useProxiesStore()
+      const providerUrl = 'https://latency.test/provider'
+      const requestedUrl = 'https://latency.test/other'
+      const history = (delays: number[]) =>
+        delays.map((delay) => ({ time: '2026-05-19T13:18:00.000Z', delay }))
+      apiMocks.fetchProxiesAPI.mockResolvedValue({
+        proxies: {
+          'node-a': proxy({
+            extra: {
+              [providerUrl]: { history: history([47]) },
+              ...(requested === undefined
+                ? {}
+                : { [requestedUrl]: { history: history(requested) } }),
+            },
+          }),
+          LB: proxy({
+            name: 'LB',
+            type: 'LoadBalance',
+            all: ['node-a'],
+            testUrl: requestedUrl,
+          }),
+        },
+      })
+
+      await store.fetchProxies()
+
+      expect(store.getLatencyByName('node-a', providerUrl)).toBe(47)
+      expect.soft(store.getLatencyByName('node-a', requestedUrl)).toBe(expected)
+      expect
+        .soft(store.getLatencyHistoryByName('node-a', requestedUrl))
+        .toEqual(history(requested?.length ? requested : [47]))
+      expect.soft(store.getLatencyByName('LB', requestedUrl)).toBe(expected)
+      expect
+        .soft(store.getLatencyHistoryByName('LB', requestedUrl))
+        .toEqual(history(expected ? [47] : []))
+    },
+  )
+
+  it('does not treat resetting a batch test as recording a failed probe', async () => {
+    const store = useProxiesStore()
+    const providerUrl = 'https://latency.test/provider'
+    const requestedUrl = 'https://latency.test/other'
+    const history = [{ time: '2026-05-19T13:18:00.000Z', delay: 47 }]
+    apiMocks.fetchProxiesAPI.mockResolvedValue({
+      proxies: {
+        'node-a': proxy({ extra: { [providerUrl]: { history } } }),
+      },
+    })
+
+    await store.fetchProxies()
+    store.recordLatencyTestResults({ 'node-a': 0 }, requestedUrl)
+    expect(store.getLatencyByName('node-a', requestedUrl)).toBe(0)
+    expect(store.getLatencyHistoryByName('node-a', requestedUrl)).toEqual([])
+
+    store.clearLatencyTestStateForNodes(['node-a'], requestedUrl)
+    expect(store.getLatencyByName('node-a', requestedUrl)).toBe(47)
+    expect(store.getLatencyHistoryByName('node-a', requestedUrl)).toEqual(
+      history,
+    )
+  })
+
   it('reuses successful provider history when the proxy view history contains only failed probes', async () => {
     const store = useProxiesStore()
     apiMocks.fetchProxiesAPI.mockResolvedValue({
