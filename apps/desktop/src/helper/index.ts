@@ -124,6 +124,7 @@ export function createPrivilegedKernel(
 
   let child: ChildProcess | undefined
   let spawned = false
+  let onCrash: (() => void) | undefined
   let stopping: { proc: ChildProcess; promise: Promise<void> } | undefined
 
   function isRunning(): boolean {
@@ -192,10 +193,13 @@ export function createPrivilegedKernel(
       })
       child = proc
       spawned = false
-      proc.on('exit', () => {
+      proc.on('exit', (code, signal) => {
         if (child === proc) {
+          const crashed =
+            spawned && stopping?.proc !== proc && (code !== 0 || signal != null)
           child = undefined
           spawned = false
+          if (crashed && platform === 'darwin') onCrash?.()
         }
       })
       proc.on('error', (err) => logError(err))
@@ -231,8 +235,15 @@ export function createPrivilegedKernel(
         if (stopping?.promise === promise) stopping = undefined
       }
     },
+    onCrash(listener) {
+      onCrash = listener
+    },
     status(): HelperKernelResult {
-      return { ok: true, running: isRunning() }
+      return {
+        ok: true,
+        running: isRunning(),
+        ...(isRunning() && child?.pid ? { pid: child.pid } : {}),
+      }
     },
     version(): string {
       return HELPER_PROTOCOL_VERSION

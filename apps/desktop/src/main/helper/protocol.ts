@@ -76,6 +76,8 @@ export interface HelperOkResponse extends ResponseEnvelope {
   ok: true
   /** Successful getVersion only: non-secret identity of this helper process. */
   instanceId?: string
+  /** Optional on status replies from newer helpers. */
+  pid?: number
   /** Present for `status`: whether the privileged kernel is running. */
   running?: boolean
 }

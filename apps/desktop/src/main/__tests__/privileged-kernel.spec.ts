@@ -348,3 +348,30 @@ describe('resolveHelperSecret', () => {
     expect(() => resolveHelperSecret({}, readOk)).toThrow('no shared secret')
   })
 })
+
+describe('privileged kernel recovery', () => {
+  it.each(['darwin', 'linux'] as const)(
+    'reports only abnormal unrequested macOS exits on %s',
+    async (platform) => {
+      let proc!: ChildProcess
+      const kernel = createPrivilegedKernel({
+        spawn: () => {
+          proc = fakeProc()
+          return proc
+        },
+        statPath: okStat,
+        platform,
+      })
+      const crash = vi.fn()
+      kernel.onCrash?.(crash)
+      await kernel.start(GOOD)
+      await kernel.stop()
+      await kernel.start(GOOD)
+      proc.emit('exit', 0, null)
+      expect(crash).not.toHaveBeenCalled()
+      await kernel.start(GOOD)
+      proc.emit('exit', null, 'SIGKILL')
+      expect(crash).toHaveBeenCalledTimes(platform === 'darwin' ? 1 : 0)
+    },
+  )
+})
