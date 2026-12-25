@@ -99,7 +99,7 @@ export interface CreateTunRuntimeOptions {
 }
 
 type HelperState =
-  | { status: 'running'; startedAt: number }
+  | { status: 'running'; startedAt: number; pid?: number }
   | { status: 'stopping' | 'stopped' | 'errored' }
 
 export interface TunRuntime {
@@ -220,7 +220,11 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     if (helperStopping) return { status: 'stopping' }
     if (!result) return { status: 'errored' }
     return result.running
-      ? { status: 'running', startedAt }
+      ? {
+          status: 'running',
+          startedAt,
+          ...(result.pid ? { pid: result.pid } : {}),
+        }
       : { status: 'stopped' }
   }
 

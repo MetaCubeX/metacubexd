@@ -142,12 +142,16 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     await atomicWrite(statePath, `${JSON.stringify(s, null, 2)}\n`)
   }
 
-  async function writeActive(id: string, content: string): Promise<void> {
+  async function writeRuntime(content: string): Promise<void> {
     await mkdir(join(activeConfigPath, '..'), { recursive: true })
     if (existsSync(activeConfigPath)) {
       await copyFile(activeConfigPath, `${activeConfigPath}.bak`)
     }
     await atomicWrite(activeConfigPath, content)
+  }
+
+  async function writeActive(id: string, content: string): Promise<void> {
+    await writeRuntime(content)
     await writeState({ activeId: id })
   }
 
@@ -431,11 +435,12 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       await writeActive(id, content)
     },
 
-    async setActiveIfCurrent(id, validatedContent) {
+    async setActiveIfCurrent(id, validatedContent, apply) {
       if ((await readState()).activeId !== id) return false
       const { content } = await store.compose(id)
       if (content !== validatedContent) return false
-      await writeActive(id, validatedContent)
+      if (apply) await apply(writeRuntime)
+      else await writeActive(id, validatedContent)
       return true
     },
 
