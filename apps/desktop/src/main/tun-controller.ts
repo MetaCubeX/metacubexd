@@ -86,6 +86,8 @@ export interface DesktopTunController extends TunController {
   disable: (reason?: 'quit') => Promise<void>
   /** Restart the current owner atomically with respect to user mode changes. */
   restart: () => Promise<void>
+  /** Serialize a live refresh with enable, disable, restart and quit. */
+  withTun?: (apply: (stack: string) => Promise<void>) => Promise<boolean>
   recover: (reset: () => Promise<void>) => Promise<void>
 }
 
@@ -166,6 +168,15 @@ export function createTunController(
     enable: (options) => transition(() => enableImpl(options)),
     disable: (reason) => transition(() => disableImpl(undefined, reason)),
     recover: (reset) => transition(() => disableImpl(reset)),
+    async withTun(apply) {
+      let handled = false
+      await transition(async () => {
+        if (state.mode !== 'tun') return
+        handled = true
+        await apply(state.stack ?? 'mixed')
+      })
+      return handled
+    },
     restart: () =>
       transition(async () => {
         if (state.mode === 'tun') {

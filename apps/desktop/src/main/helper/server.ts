@@ -32,6 +32,8 @@ export interface HelperKernelResult {
   ok: true
   /** Whether the privileged mihomo is currently running. */
   running: boolean
+  pid?: number
+  loopbackPorts?: number[]
 }
 
 /** Options the privileged side passes to spawn mihomo. */
@@ -53,7 +55,9 @@ export interface HelperKernel {
   /** Terminate the privileged mihomo + tear down the TUN. */
   stop: () => Promise<void>
   /** Whether the privileged kernel is currently running. */
-  status: () => HelperKernelResult
+  status: (inspectListeners?: boolean) => HelperKernelResult
+  /** Installed once by the server. Never fired by a requested stop. */
+  onCrash?: (listener: () => void) => void
   /** The helper's protocol version (for stale-install detection). */
   version: () => string
 }
@@ -129,6 +133,15 @@ export async function createHelperServer(
 ): Promise<HelperServer> {
   const { socketPath, secret, kernel } = opts
   let kernelOwner: Socket | undefined
+  let launch: HelperKernelStartOptions | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let lastCrash = -Infinity
+  let closing = false
+  function cancelRetry() {
+    if (retry) clearTimeout(retry)
+    retry = undefined
+    launch = undefined
+  }
 
   // Serialize kernel lifecycle mutations (startKernel / stopKernel / disconnect
   // teardown) so overlapping requests cannot double-spawn and orphan a root kernel.
@@ -138,6 +151,39 @@ export async function createHelperServer(
     kernelQueue = next.catch(() => {})
     return next
   }
+
+  // Reuse the authenticated owner's launch and the same serialized lifecycle
+  // as stop/replacement. Never retry a stale launch, including on the same socket.
+  kernel.onCrash?.(() => {
+    const owner = kernelOwner
+    const request = launch
+    if (!owner || owner.destroyed || !request || closing) return
+    const now = performance.now()
+    const repeated = now - lastCrash < 30_000
+    lastCrash = now
+    if (repeated) {
+      console.error(
+        'helper: kernel exited repeatedly, automatic restart paused',
+      )
+      return
+    }
+    retry = setTimeout(() => {
+      retry = undefined
+      void runKernelOp(async () => {
+        if (
+          closing ||
+          owner.destroyed ||
+          kernelOwner !== owner ||
+          launch !== request ||
+          kernel.status().running
+        )
+          return
+        const result = await kernel.start(request)
+        if (!result.running) throw new Error('helper: automatic restart failed')
+        if (owner.destroyed || closing) await kernel.stop()
+      }).catch((err) => console.error(err))
+    }, 300)
+  })
 
   function buildResponse(
     req: HelperRequest,
@@ -188,11 +234,11 @@ export async function createHelperServer(
         case 'startKernel': {
           const { binaryPath, homeDir, configPath } = req as StartKernelRequest
           return await runKernelOp(async () => {
-            const result = await kernel.start({
-              binaryPath,
-              homeDir,
-              configPath,
-            })
+            const request = { binaryPath, homeDir, configPath }
+            const result = await kernel.start(request)
+            cancelRetry()
+            lastCrash = -Infinity
+            if (result.running) launch = request
             kernelOwner = result.running ? socket : undefined
             if (socket.destroyed && kernelOwner === socket) {
               kernelOwner = undefined
@@ -208,13 +254,25 @@ export async function createHelperServer(
         }
         case 'stopKernel':
           return await runKernelOp(async () => {
+            cancelRetry()
             await kernel.stop()
             kernelOwner = undefined
             return { type: req.type, ok: true, version }
           })
         case 'status': {
-          const result = kernel.status()
-          return { type: req.type, ok: true, version, running: result.running }
+          const result = kernel.status(
+            socket === kernelOwner && req.inspectListeners === true,
+          )
+          return {
+            type: req.type,
+            ok: true,
+            version,
+            running: result.running,
+            ...(result.pid ? { pid: result.pid } : {}),
+            ...(result.loopbackPorts
+              ? { loopbackPorts: result.loopbackPorts }
+              : {}),
+          }
         }
         default:
           return {
@@ -271,6 +329,7 @@ export async function createHelperServer(
     // privileged mihomo running — tear it down on disconnect.
     socket.on('close', () => {
       if (kernelOwner === socket) {
+        cancelRetry()
         kernelOwner = undefined
         void runKernelOp(() => kernel.stop()).catch((err) => console.error(err))
       }
@@ -298,6 +357,8 @@ export async function createHelperServer(
         resolve({
           server,
           close() {
+            closing = true
+            cancelRetry()
             return new Promise<void>((resolveClose, rejectClose) => {
               server.close(() => {
                 void runKernelOp(() => kernel.stop()).then(

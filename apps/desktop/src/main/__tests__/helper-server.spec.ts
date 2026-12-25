@@ -112,6 +112,58 @@ describe('createHelperServer', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  it.each(['crash', 'stop', 'disconnect', 'replace'])(
+    'bounds recovery after %s',
+    async (action) => {
+      let crash!: () => void
+      const kernel = fakeKernel({
+        onCrash: (fn) => {
+          crash = fn
+        },
+      })
+      server = await createHelperServer({ socketPath, secret: SECRET, kernel })
+      const client = openClient(socketPath)
+      const start = {
+        type: 'startKernel',
+        secret: SECRET,
+        version: HELPER_PROTOCOL_VERSION,
+        binaryPath: '/opt/mihomo',
+        homeDir: '/home/user',
+        configPath: '/home/user/config.yaml',
+      } as const
+      try {
+        await client.send(start)
+        kernel.running.value = false
+        crash()
+        if (action === 'stop')
+          await client.send({
+            type: 'stopKernel',
+            secret: SECRET,
+            version: HELPER_PROTOCOL_VERSION,
+          })
+        if (action === 'disconnect') client.close()
+        if (action === 'replace') {
+          await client.send({ ...start, configPath: '/home/user/other.yaml' })
+          kernel.running.value = false
+        }
+        if (action === 'crash') {
+          await vi.waitFor(() => expect(kernel.start).toHaveBeenCalledTimes(2))
+          expect(vi.mocked(kernel.start).mock.calls[1]).toEqual(
+            vi.mocked(kernel.start).mock.calls[0],
+          )
+          kernel.running.value = false
+          crash()
+        }
+        await new Promise((resolve) => setTimeout(resolve, 450))
+        expect(kernel.start).toHaveBeenCalledTimes(
+          action === 'crash' || action === 'replace' ? 2 : 1,
+        )
+      } finally {
+        if (action !== 'disconnect') client.close()
+      }
+    },
+  )
+
   it('answers ping over a real unix socket', async () => {
     const kernel = fakeKernel()
     server = await createHelperServer({ socketPath, secret: SECRET, kernel })

@@ -70,6 +70,7 @@ import { shouldStartHidden } from './startup'
 import { createDesktopSystemProxy } from './sysproxy-service'
 import { createTrafficPoller, formatTraySpeed } from './traffic-poller'
 import { createTray, trayIconPath } from './tray'
+import { createTunRefresh } from './tun-refresh'
 import { createDesktopTunWiring } from './tun-wiring'
 import { checkForUpdates } from './update-check'
 import { registerWindowControls } from './window-controls'
@@ -307,6 +308,18 @@ async function boot(): Promise<AppContext> {
     profiles: agent.profiles,
     supervisor: agent.supervisor,
     tunController: tunRuntime.controller,
+    applyTun:
+      process.platform === 'darwin'
+        ? createTunRefresh({
+            supervisor: agent.supervisor,
+            profiles: agent.profiles,
+            getHelperState: tunRuntime.getHelperState,
+            activeConfigPath: paths.activeConfigPath,
+            homeDir: paths.homeDir,
+            mixedPort,
+            routeExclusions: (id) => desktopSettings.tunRouteExclusions?.[id],
+          })
+        : undefined,
     homeDir: paths.homeDir,
     notify,
   })
@@ -578,7 +591,13 @@ if (!app.requestSingleInstanceLock()) {
       },
       systemProxy: booted.systemProxy,
       tun: {
-        status: () => booted.tunController.status(),
+        async status() {
+          const tun = await booted.tunController.status()
+          // Reuse the existing tray poll to surface exhausted helper recovery.
+          if (tun.enabled && process.platform === 'darwin')
+            await booted.kernelFacade.getState()
+          return tun
+        },
         enable: async () => {
           try {
             await booted.tunController.enable({ stack: 'mixed' })

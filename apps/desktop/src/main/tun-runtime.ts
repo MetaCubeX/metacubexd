@@ -99,12 +99,17 @@ export interface CreateTunRuntimeOptions {
 }
 
 type HelperState =
-  | { status: 'running'; startedAt: number }
+  | {
+      status: 'running'
+      startedAt: number
+      pid?: number
+      loopbackPorts?: number[]
+    }
   | { status: 'stopping' | 'stopped' | 'errored' }
 
 export interface TunRuntime {
   /** Null delegates to the sidecar. Ownership alone does not prove liveness. */
-  getHelperState: () => Promise<HelperState | null>
+  getHelperState: (inspectListeners?: boolean) => Promise<HelperState | null>
   onStateChange: (listener: () => void) => () => void
   /**
    * The REAL injected dependencies for createTunController (B-1). Exposed so the
@@ -205,7 +210,9 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     }
   }
 
-  async function getHelperState(): Promise<HelperState | null> {
+  async function getHelperState(
+    inspectListeners = false,
+  ): Promise<HelperState | null> {
     if (backend !== 'tun') return null
     const owner = client
     if (!owner || clientDisconnected || helperKernelStopped)
@@ -213,14 +220,23 @@ export function createTunRuntime(opts: CreateTunRuntimeOptions): TunRuntime {
     // Helper IPC matches responses in FIFO order. A synchronous status reply
     // must not overtake the outstanding asynchronous stop on this socket.
     if (helperStopping) return { status: 'stopping' }
-    const result = await owner.status().catch(() => null)
+    const result = await (
+      inspectListeners ? owner.status(true) : owner.status()
+    ).catch(() => null)
     // A stop, recovery or restart can replace the owner while IPC is pending.
-    if (owner !== client) return getHelperState()
+    if (owner !== client) return getHelperState(inspectListeners)
     if (clientDisconnected || helperKernelStopped) return { status: 'stopped' }
     if (helperStopping) return { status: 'stopping' }
     if (!result) return { status: 'errored' }
     return result.running
-      ? { status: 'running', startedAt }
+      ? {
+          status: 'running',
+          startedAt,
+          ...(result.pid ? { pid: result.pid } : {}),
+          ...(result.loopbackPorts
+            ? { loopbackPorts: result.loopbackPorts }
+            : {}),
+        }
       : { status: 'stopped' }
   }
 

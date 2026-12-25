@@ -10,13 +10,15 @@ export interface DesktopProfileSchedulerOptions extends Omit<
   supervisor: MihomoSupervisor
   tunController: DesktopTunController
   homeDir: string
+  applyTun?: (id: string, stack: string) => Promise<void>
   notify: (title: string, detail: string) => void
 }
 
 export function createDesktopProfileScheduler(
   options: DesktopProfileSchedulerOptions,
 ): ProfileScheduler {
-  const { supervisor, tunController, homeDir, notify, ...scheduler } = options
+  const { supervisor, tunController, homeDir, notify, applyTun, ...scheduler } =
+    options
   const refreshSupervisor: MihomoSupervisor = {
     ...supervisor,
     async restart() {
@@ -29,10 +31,17 @@ export function createDesktopProfileScheduler(
   }
   return createProfileScheduler({
     ...scheduler,
-    apply: (id) =>
-      applyActiveRefresh(scheduler.profiles, refreshSupervisor, id, {
+    apply: async (id) => {
+      // A rejected or ambiguous reload must not fall through to a cold restart.
+      if (
+        applyTun &&
+        (await tunController.withTun?.((stack) => applyTun(id, stack)))
+      )
+        return
+      await applyActiveRefresh(scheduler.profiles, refreshSupervisor, id, {
         homeDir,
-      }),
+      })
+    },
     onResult: (result) => {
       if (result.ok) notify('Subscription updated', `${result.id} refreshed.`)
       else notify('Subscription update failed', result.error ?? result.id)

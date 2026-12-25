@@ -104,6 +104,15 @@ describe('createDesktopKernelFacade', () => {
     })
   })
 
+  it('reflects a stopped helper and its subsequent recovery in the tray', async () => {
+    const { facade, getHelperState } = makeHarness(true)
+    await facade.getState()
+    expect(facade.getTrayState().status).toBe('stopped')
+    getHelperState.mockResolvedValueOnce({ status: 'running', startedAt: 123 })
+    await facade.getState()
+    expect(facade.getTrayState().status).toBe('running')
+  })
+
   it('routes start/stop/restart through tunController when in TUN mode', async () => {
     const { facade, supervisor, tunController } = makeHarness(true)
     await facade.start()

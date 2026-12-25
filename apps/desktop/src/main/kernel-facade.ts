@@ -33,9 +33,14 @@ export function createDesktopKernelFacade(
   const { supervisor, profiles, tunRuntime, activeConfigPath } = opts
   const { controller: tunController, isTunMode, getHelperState } = tunRuntime
 
+  let observed: KernelStatus | undefined
+  tunRuntime.onStateChange(() => {
+    observed = undefined
+  })
   return {
     async getState() {
       const helper = await getHelperState()
+      observed = helper?.status
       const sidecar = supervisor.getState()
       if (!helper) return sidecar
       // Both owners use the managed endpoint. The helper version is the IPC
@@ -72,9 +77,8 @@ export function createDesktopKernelFacade(
     getTrayState() {
       const s = supervisor.getState()
       if (isTunMode()) {
-        return s.version
-          ? { status: 'running', version: s.version }
-          : { status: 'running' }
+        const status = observed ?? 'running'
+        return s.version ? { status, version: s.version } : { status }
       }
       return s.version
         ? { status: s.status, version: s.version }

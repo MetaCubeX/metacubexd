@@ -172,6 +172,7 @@ export function createTray(deps: TrayDeps): Tray {
     })()
   }
 
+  let displayedStatus: TrayKernelState['status'] | undefined
   // Same background refresh for the TUN checkbox.
   const refreshTun = () => {
     if (!deps.tun) return
@@ -179,7 +180,10 @@ export function createTray(deps: TrayDeps): Tray {
     void (async () => {
       try {
         const { enabled } = await tun.status()
-        if (enabled !== tunEnabled) {
+        if (
+          enabled !== tunEnabled ||
+          deps.getKernelState?.()?.status !== displayedStatus
+        ) {
           tunEnabled = enabled
           rebuild()
         }
@@ -312,6 +316,7 @@ export function createTray(deps: TrayDeps): Tray {
   const rebuild = () => {
     const kernel = deps.getKernelState?.()
     const status = kernel?.status
+    displayedStatus = status
     // Item enablement mirrors the live state. Unknown state (no getKernelState)
     // keeps everything enabled — never lock the user out of a recovery action.
     const unknown = status === undefined

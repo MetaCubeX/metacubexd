@@ -262,6 +262,18 @@ Enable **Restore TUN mode at launch** in the desktop settings to resume the
 last active TUN stack on the next launch with an installed helper. Quitting
 still releases the tunnel. Switching TUN off before quitting cancels restore.
 
+On macOS, scheduled updates to nodes, groups and rules can reload in the
+running TUN kernel. Unchanged configurations are skipped. Changes to routing,
+listeners or provider definitions, external proxy providers and unavailable
+rule caches require manual review and activation. A failed reload does not
+trigger an automatic cold restart. New connections may briefly stall.
+
+After upgrading, restart the installed macOS helper (or reboot) to use the new
+status and recovery support. While its desktop owner stays connected, the
+helper retries an abnormal kernel exit after 300 ms. A second crash within
+30 seconds requires manual recovery. This does not block traffic while the
+kernel is down.
+
 The app waits briefly for the helper to become ready. If an existing helper
 cannot be reached or uses an incompatible protocol, the app attempts one repair;
 this can request administrator authorization again. If activation fails, the

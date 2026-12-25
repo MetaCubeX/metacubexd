@@ -178,7 +178,13 @@ export interface ProfileStore {
   setActive: (id: string) => Promise<void> // compose + write activeConfigPath
   // Commit previously validated content only if the same profile is still
   // active and its composition has not changed while validation was running.
-  setActiveIfCurrent: (id: string, validatedContent: string) => Promise<boolean>
+  setActiveIfCurrent: (
+    id: string,
+    validatedContent: string,
+    // Optional in-place reload. Publish the managed runtime only on success,
+    // under the same write lock as the active ID and composition comparison.
+    apply?: (publish: (runtime: string) => Promise<void>) => Promise<void>,
+  ) => Promise<boolean>
   // Compose a base with its enabled merge/script layers. Overrides are used by
   // the visual editor to preview without mutating disk.
   compose: (
