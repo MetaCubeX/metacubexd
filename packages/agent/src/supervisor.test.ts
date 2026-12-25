@@ -925,6 +925,27 @@ describe('createSupervisor — crash auto-restart watchdog', () => {
     await sup.dispose()
   })
 
+  it('start({ readyTimeoutMs }) overrides startTimeoutMs for that start only (#2314)', async () => {
+    let readyAt = Date.now() + 300
+    const sup = createSupervisor(
+      { ...baseOpts(), startTimeoutMs: 25, autoRestart: false },
+      {
+        spawn: (() => new FakeProc()) as never,
+        platform: 'linux',
+        fetch: (async () => {
+          if (Date.now() < readyAt) throw new Error('ECONNREFUSED')
+          return new Response(JSON.stringify({ version: '1' }), { status: 200 })
+        }) as unknown as typeof fetch,
+      },
+    )
+    expect((await sup.start({ readyTimeoutMs: 10_000 })).status).toBe('running')
+    await sup.stop()
+
+    readyAt = Date.now() + 60_000
+    expect((await sup.start()).lastError).toBe('ready timeout')
+    await sup.dispose()
+  })
+
   it('does not let a late exit from a timed-out process overwrite errored status', async () => {
     const opts = { ...baseOpts(), startTimeoutMs: 25, stopTimeoutMs: 20 }
     const proc = new FakeProc()

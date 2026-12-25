@@ -524,6 +524,11 @@ When the bundled kernel fails to reach `running`:
   `9090`, and mixed proxy `7890`. Stop the conflicting process or change the
   corresponding `CONTROL_PORT`, `CLASH_API_PORT`, or `MIXED_PORT` value and its
   host port mapping.
+- **Slow start after a reboot (server).** If the kernel is not ready in time on
+  boot, the server stops it, shows `errored` with `ready timeout`, and tries
+  again. It waits longer each time, up to 60 seconds per try and 60 seconds
+  between tries, until the kernel runs, fails for another reason, or is stopped
+  through the control API.
 - **Desktop port diagnosis.** The desktop app chooses separate free loopback
   ports for its control API, Clash API, and mixed proxy on every launch. Do not
   assume `9090`, and do not send `/api/control` requests to the Clash endpoint;
