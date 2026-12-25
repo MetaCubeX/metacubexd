@@ -1,10 +1,9 @@
 import type { MihomoSupervisor, ProfileStore } from '@metacubexd/agent/types'
 import type { TunRuntime } from './tun-runtime'
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { isDeepStrictEqual, promisify } from 'node:util'
+import { isDeepStrictEqual } from 'node:util'
 import { buildTunConfig } from '@metacubexd/agent'
 import { isMap, parse, parseDocument } from 'yaml'
 
@@ -16,26 +15,6 @@ interface Options {
   activeConfigPath: string
   routeExclusions: (id: string) => boolean | undefined
   mixedPort: number
-  ownsPorts?: typeof ownsPorts
-}
-
-async function ownsPorts(pid: number, ports: number[]) {
-  // On Darwin netstat reports the owning PID even for the helper's root child.
-  const { stdout } = await promisify(execFile)(
-    '/usr/sbin/netstat',
-    ['-anv', '-p', 'tcp'],
-    { timeout: 3000, maxBuffer: 32 << 20 },
-  )
-  const seen = new Set<number>()
-  for (const line of stdout.split('\n')) {
-    const fields = line.trim().split(/\s+/)
-    if (fields[5] !== 'LISTEN') continue
-    const port = Number(fields[3]?.split('.').pop())
-    if (!ports.includes(port)) continue
-    if (Number(fields[10]?.split(':').pop()) !== pid) return false
-    seen.add(port)
-  }
-  return seen.size === ports.length
 }
 
 type Config = Record<string, unknown>
@@ -134,12 +113,13 @@ export function createTunRefresh(opts: Options) {
         if (owner?.status !== 'running' || !owner.pid)
           throw new Error('TUN refresh needs a running, up-to-date helper')
         const verify = async () => {
-          const state = await opts.getHelperState()
+          const state = await opts.getHelperState(true)
           if (
             state?.status !== 'running' ||
             !state.pid ||
             state.pid !== owner.pid ||
-            !(await (opts.ownsPorts ?? ownsPorts)(state.pid, [port, mixedPort]))
+            !state.loopbackPorts?.includes(port) ||
+            !state.loopbackPorts.includes(mixedPort)
           )
             throw new Error('TUN controller owner changed')
         }

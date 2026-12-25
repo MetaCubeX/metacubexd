@@ -124,13 +124,16 @@ async function setup(scenario = 'ok') {
     profiles,
     mixedPort: 7890,
     routeExclusions: () => scenario === 'route',
-    getHelperState: async () => ({
+    getHelperState: async (inspect) => ({
       status: 'running',
       startedAt: 10,
+      loopbackPorts: inspect
+        ? scenario === 'occupied'
+          ? [7890]
+          : [7890, 9090]
+        : undefined,
       pid: scenario === 'legacy' ? undefined : 123,
     }),
-    ownsPorts: async (pid, ports) =>
-      pid === 123 && ports.join(',') === '9090,7890' && scenario !== 'occupied',
     supervisor: {
       validate,
       getState: () => ({ ...endpoint, status: 'stopped' }),

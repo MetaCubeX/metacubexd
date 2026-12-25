@@ -48,6 +48,7 @@ export interface StopKernelRequest extends RequestEnvelope {
 /** Report whether the privileged kernel is currently running. */
 export interface StatusRequest extends RequestEnvelope {
   type: 'status'
+  inspectListeners?: boolean
 }
 
 /** Any request the helper IPC server accepts. */
@@ -78,6 +79,7 @@ export interface HelperOkResponse extends ResponseEnvelope {
   instanceId?: string
   /** Optional on status replies from newer helpers. */
   pid?: number
+  loopbackPorts?: number[]
   /** Present for `status`: whether the privileged kernel is running. */
   running?: boolean
 }

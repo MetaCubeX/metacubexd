@@ -21,7 +21,7 @@ import type {
   HelperKernelResult,
   HelperKernelStartOptions,
 } from '../main/helper/server'
-import { spawn as nodeSpawn } from 'node:child_process'
+import { execFileSync, spawn as nodeSpawn } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { HELPER_PROTOCOL_VERSION } from '../main/helper/protocol'
@@ -96,6 +96,30 @@ export function assertSafeKernelPaths(
     throw new Error(
       `helper: refusing to spawn — binaryPath is group/world-writable: ${opts.binaryPath}`,
     )
+  }
+}
+
+// macOS GUI apps may get an empty process listing for privileged sockets.
+// Only inspect this helper's own child, never a PID supplied over IPC.
+// Keep this rare, bounded check in FIFO order with ordinary status replies.
+function loopbackPorts(pid: number): number[] {
+  try {
+    const output = execFileSync(
+      '/usr/sbin/lsof',
+      ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'],
+      {
+        encoding: 'utf8',
+        timeout: 1500,
+        maxBuffer: 256 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    )
+    if (!output.startsWith(`p${pid}\n`)) return []
+    return Array.from(output.matchAll(/^n127\.0\.0\.1:(\d+)$/gm), (match) =>
+      Number(match[1]),
+    )
+  } catch {
+    return []
   }
 }
 
@@ -238,11 +262,18 @@ export function createPrivilegedKernel(
     onCrash(listener) {
       onCrash = listener
     },
-    status(): HelperKernelResult {
+    status(inspectListeners = false): HelperKernelResult {
       return {
         ok: true,
         running: isRunning(),
-        ...(isRunning() && child?.pid ? { pid: child.pid } : {}),
+        ...(isRunning() && child?.pid
+          ? {
+              pid: child.pid,
+              ...(inspectListeners && platform === 'darwin'
+                ? { loopbackPorts: loopbackPorts(child.pid) }
+                : {}),
+            }
+          : {}),
       }
     },
     version(): string {

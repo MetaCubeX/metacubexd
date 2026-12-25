@@ -55,7 +55,7 @@ export interface HelperClient {
     opts: HelperKernelStartOptions,
   ) => Promise<HelperStartKernelResponse>
   stopKernel: () => Promise<HelperResponse>
-  status: () => Promise<HelperStatusResponse>
+  status: (inspectListeners?: boolean) => Promise<HelperStatusResponse>
   close: () => Promise<void>
 }
 
@@ -244,8 +244,11 @@ export function createHelperClient(
     stopKernel() {
       return request({ type: 'stopKernel' })
     },
-    async status() {
-      const res = await request({ type: 'status' })
+    async status(inspectListeners = false) {
+      const res = await request({
+        type: 'status',
+        ...(inspectListeners ? { inspectListeners } : {}),
+      })
       if (
         !res.ok ||
         res.type !== 'status' ||

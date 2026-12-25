@@ -33,6 +33,7 @@ export interface HelperKernelResult {
   /** Whether the privileged mihomo is currently running. */
   running: boolean
   pid?: number
+  loopbackPorts?: number[]
 }
 
 /** Options the privileged side passes to spawn mihomo. */
@@ -54,7 +55,7 @@ export interface HelperKernel {
   /** Terminate the privileged mihomo + tear down the TUN. */
   stop: () => Promise<void>
   /** Whether the privileged kernel is currently running. */
-  status: () => HelperKernelResult
+  status: (inspectListeners?: boolean) => HelperKernelResult
   /** Installed once by the server. Never fired by a requested stop. */
   onCrash?: (listener: () => void) => void
   /** The helper's protocol version (for stale-install detection). */
@@ -259,13 +260,18 @@ export async function createHelperServer(
             return { type: req.type, ok: true, version }
           })
         case 'status': {
-          const result = kernel.status()
+          const result = kernel.status(
+            socket === kernelOwner && req.inspectListeners === true,
+          )
           return {
             type: req.type,
             ok: true,
             version,
             running: result.running,
             ...(result.pid ? { pid: result.pid } : {}),
+            ...(result.loopbackPorts
+              ? { loopbackPorts: result.loopbackPorts }
+              : {}),
           }
         }
         default:
