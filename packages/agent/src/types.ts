@@ -33,7 +33,8 @@ export interface KernelLogLine {
 
 export interface MihomoSupervisor {
   getState: () => KernelState
-  start: () => Promise<KernelState>
+  // readyTimeoutMs overrides startTimeoutMs for this start only.
+  start: (options?: { readyTimeoutMs?: number }) => Promise<KernelState>
   stop: () => Promise<KernelState>
   restart: () => Promise<KernelState>
   setBinaryPath: (path: string) => void // takes effect on the NEXT start/validate

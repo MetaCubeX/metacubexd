@@ -1,4 +1,5 @@
 import { defineNitroPlugin } from 'nitropack/runtime'
+import { startKernelOnBoot } from '../lib/boot-start'
 import { getAgent } from '../lib/supervisor'
 
 // All-in-One Server: Nitro is otherwise lazy — the agent only acts on
@@ -6,17 +7,12 @@ import { getAgent } from '../lib/supervisor'
 // CLASH_API_PORT / MIXED_PORT stay closed (#2067).
 //
 // Start it on boot, fire-and-forget so a slow or failing kernel can't wedge
-// server startup; the supervisor's crash watchdog and the dashboard's Start
-// action cover recovery.
+// server startup. A kernel that is slow to become ready is tried again (#2314);
+// the supervisor's crash watchdog and the dashboard's Start action cover the rest.
 export default defineNitroPlugin((nitroApp) => {
   const { supervisor, scheduler, backupScheduler } = getAgent()
   console.log('[kernel] starting bundled mihomo on boot…')
-  supervisor
-    .start()
-    .then((s) =>
-      console.log(`[kernel] ${s.status}${s.pid ? ` (pid ${s.pid})` : ''}`),
-    )
-    .catch((err) => console.error('[kernel] failed to start on boot:', err))
+  const cancelBootStart = startKernelOnBoot(supervisor)
 
   // Drive Remote Profile auto-update on each 60s tick (#2107) and optional
   // scheduled WebDAV backups.
@@ -26,6 +22,7 @@ export default defineNitroPlugin((nitroApp) => {
 
   // Gracefully stop schedulers and the Bundled Kernel when Nitro shuts down.
   nitroApp.hooks.hook('close', async () => {
+    cancelBootStart()
     scheduler.stop()
     backupScheduler?.stop()
     await supervisor.dispose()

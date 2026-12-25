@@ -314,11 +314,13 @@ export function createSupervisor(
     if (restartTimer !== undefined) clearTimer(restartTimer)
     restartTimer = setTimer(() => {
       restartTimer = undefined
-      void run(doStart).catch(() => {})
+      void run(() => doStart()).catch(() => {})
     }, restartBackoffMs)
   }
 
-  async function doStart(): Promise<KernelState> {
+  async function doStart(
+    readyTimeoutMs = startTimeoutMs,
+  ): Promise<KernelState> {
     if (state.status === 'running' || state.status === 'starting')
       return { ...state }
     // A (re)start clears the intentional-stop flag so a later crash is detectable.
@@ -394,7 +396,7 @@ export function createSupervisor(
       })
     })
 
-    const ready = await pollReady(proc, now() + startTimeoutMs)
+    const ready = await pollReady(proc, now() + readyTimeoutMs)
     if (!ready && child === proc && state.status !== 'errored') {
       // Detach `child` before killing so the killed process's late 'exit' event
       // cannot overwrite 'errored' with 'stopped' or trigger a crash restart.
@@ -446,8 +448,8 @@ export function createSupervisor(
     getState() {
       return { ...state }
     },
-    start() {
-      return run(doStart)
+    start(options) {
+      return run(() => doStart(options?.readyTimeoutMs))
     },
     stop() {
       return run(doStop)
