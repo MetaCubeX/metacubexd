@@ -126,12 +126,15 @@ const getSortIcon = (field: SubSortField) => {
 const getSortIconClass = (field: SubSortField) =>
   subSortField.value === field ? 'text-primary' : 'opacity-30'
 
-watch(
-  () => props.selectedRow,
-  () => {
-    subCurrentPage.value = 0
-  },
-)
+// Reset page when the selected row or the search changes
+watch([() => props.selectedRow, subSearchQuery], () => {
+  subCurrentPage.value = 0
+})
+
+// Clamp subCurrentPage when filteredSubStats shrinks or subPageSize grows
+watch(totalSubPages, (pages) => {
+  if (subCurrentPage.value >= pages) subCurrentPage.value = pages - 1
+})
 </script>
 
 <template>
