@@ -9,6 +9,7 @@ import {
   IconX,
 } from '@tabler/icons-vue'
 import byteSize from 'byte-size'
+import { shouldCloseListedOnly } from '~/components/connections/closeConnections'
 import {
   connectionsToCSV,
   connectionsToJSON,
@@ -668,7 +669,7 @@ function toggleSortOrder() {
 async function handleCloseConnections() {
   isClosingConnections.value = true
   try {
-    if (globalFilter.value) {
+    if (shouldCloseListedOnly(globalFilter.value, sourceIPFilter.value)) {
       await Promise.allSettled(
         filteredConnections.value.map((conn) =>
           closeSingleConnectionAPI(conn.id),
