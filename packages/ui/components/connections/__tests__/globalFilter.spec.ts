@@ -5,6 +5,7 @@ import { connectionMatchesGlobalFilter } from '../globalFilter'
 function createConnection(overrides: {
   metadata?: Partial<Connection['metadata']>
   rule?: string
+  rulePayload?: string
   chains?: string[]
 }): Connection {
   return {
@@ -15,7 +16,7 @@ function createConnection(overrides: {
     uploadSpeed: 0,
     chains: overrides.chains ?? [],
     rule: overrides.rule ?? '',
-    rulePayload: '',
+    rulePayload: overrides.rulePayload ?? '',
     start: '',
     metadata: {
       network: '',
@@ -73,6 +74,29 @@ describe('connectionMatchesGlobalFilter', () => {
     expect(connectionMatchesGlobalFilter(conn, 'firefox')).toBe(true)
     expect(connectionMatchesGlobalFilter(conn, 'domain-suffix')).toBe(true)
     expect(connectionMatchesGlobalFilter(conn, 'auto')).toBe(true)
+  })
+
+  it('matches the rule payload and the rule text shown in the table', () => {
+    const conn = createConnection({ rule: 'RuleSet', rulePayload: 'google' })
+    expect(connectionMatchesGlobalFilter(conn, 'google')).toBe(true)
+    expect(connectionMatchesGlobalFilter(conn, 'RuleSet : google')).toBe(true)
+  })
+
+  it('matches by sniff host', () => {
+    const conn = createConnection({
+      metadata: { sniffHost: 'sniffed.example.com' },
+    })
+    expect(connectionMatchesGlobalFilter(conn, 'sniffed')).toBe(true)
+  })
+
+  it('matches by inbound user', () => {
+    const conn = createConnection({ metadata: { inboundUser: 'alice' } })
+    expect(connectionMatchesGlobalFilter(conn, 'alice')).toBe(true)
+  })
+
+  it('does not match by the local inbound IP', () => {
+    const conn = createConnection({ metadata: { inboundIP: '127.0.0.1' } })
+    expect(connectionMatchesGlobalFilter(conn, '127.0.0.1')).toBe(false)
   })
 
   it('is case-insensitive', () => {
