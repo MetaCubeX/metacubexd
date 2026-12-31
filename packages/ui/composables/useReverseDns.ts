@@ -13,6 +13,7 @@ interface HostnameEntry {
 
 const POSITIVE_TTL = 45 * 60 * 1000
 const NEGATIVE_TTL = 10 * 60 * 1000
+const DNS_TYPE_PTR = 12
 
 const memoryCache = new Map<string, HostnameEntry>()
 const inflight = new Map<string, Promise<string | null>>()
@@ -118,7 +119,10 @@ export function useReverseDns() {
       const result = await request
         .get('dns/query', { searchParams: { name, type: 'PTR' } })
         .json<DNSQuery>()
-      const data = result.Answer?.[0]?.data
+      // A CNAME can precede the PTR record (RFC 2317 classless delegation).
+      const data = result.Answer?.find(
+        ({ type }) => type === DNS_TYPE_PTR,
+      )?.data
       return data ? (data.endsWith('.') ? data.slice(0, -1) : data) : null
     } catch {
       return null

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { isResolvableIP, reverseName } from '../useReverseDns'
+import { describe, expect, it, vi } from 'vitest'
+import { isResolvableIP, reverseName, useReverseDns } from '../useReverseDns'
 
 describe('isResolvableIP', () => {
   it('accepts private LAN IPv4 ranges', () => {
@@ -83,5 +83,56 @@ describe('reverseName', () => {
   it('returns null for invalid IPv6 (multiple "::" or too many groups)', () => {
     expect(reverseName('2001::db8::1')).toBeNull()
     expect(reverseName('1:2:3:4:5:6:7::8:9')).toBeNull()
+  })
+})
+
+describe('useReverseDns', () => {
+  const CNAME = 5
+  const PTR = 12
+
+  async function resolve(
+    ip: string,
+    Answer?: { type: number; data: string }[],
+  ): Promise<string | undefined> {
+    const json = vi.fn().mockResolvedValue({ Answer })
+    vi.stubGlobal('useConfigStore', () => ({ resolveClientHostname: true }))
+    vi.stubGlobal('useRequest', () => ({ get: () => ({ json }) }))
+
+    const { get } = useReverseDns()
+    get(ip)
+    await new Promise((done) => setTimeout(done))
+    expect(json).toHaveBeenCalledOnce()
+    return get(ip)
+  }
+
+  it('uses the PTR record that follows a CNAME (RFC 2317)', async () => {
+    expect(
+      await resolve('192.0.2.10', [
+        { type: CNAME, data: '10.0-25.2.0.192.in-addr.arpa.' },
+        { type: PTR, data: 'host.example.com.' },
+      ]),
+    ).toBe('host.example.com')
+  })
+
+  it('has no hostname when the answer holds only a CNAME', async () => {
+    expect(
+      await resolve('192.0.2.11', [
+        { type: CNAME, data: '11.0-25.2.0.192.in-addr.arpa.' },
+      ]),
+    ).toBeUndefined()
+  })
+
+  it('uses the first of several PTR records', async () => {
+    expect(
+      await resolve('192.0.2.12', [
+        { type: PTR, data: 'first.example.com.' },
+        { type: PTR, data: 'second.example.com.' },
+      ]),
+    ).toBe('first.example.com')
+  })
+
+  it('has no hostname when there is no answer', async () => {
+    expect(await resolve('192.0.2.13')).toBeUndefined()
+    expect(await resolve('192.0.2.14', [])).toBeUndefined()
   })
 })
