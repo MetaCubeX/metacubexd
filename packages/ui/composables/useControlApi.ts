@@ -134,9 +134,8 @@ export function useControlApi() {
           timeout: PROFILE_SUBSCRIPTION_TIMEOUT,
         })
         .json<ProfileMeta>(),
-    // Combined refresh + apply: re-fetch, compose into active.yaml, validate,
-    // and restart. The action users expect from "refresh and make it take
-    // effect" (#2108). Returns the refreshed meta and the resulting state.
+    // Refresh and apply the composed profile (#2108). Returns the refreshed
+    // metadata and resulting kernel state, including after an in-place reload.
     refreshAndActivateProfile: (id: string) =>
       client
         .post(`profiles/${id}/refresh-and-activate`, {

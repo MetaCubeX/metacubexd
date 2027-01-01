@@ -121,10 +121,8 @@ export function useProfiles() {
       return false
     }
   }
-  // Refresh + apply: re-fetch the subscription AND re-compose it into the active
-  // config + restart the kernel so the new nodes/rules actually route (#2108).
-  // Distinct from refreshRemote (which only updates storage). A failed validation
-  // surfaces as a toast; the agent restores the prior config in that case.
+  // Unlike refreshRemote, also apply the new nodes and rules (#2108).
+  // A failed validation leaves the prior config in place.
   const refreshAndApply = async (id: string): Promise<boolean> => {
     try {
       await api.refreshAndActivateProfile(id)
@@ -145,7 +143,7 @@ export function useProfiles() {
   }
   // Persist a remote profile's auto-update interval (minutes; 0 disables). The
   // AIO server scheduler refreshes remote profiles whose interval has elapsed;
-  // a refreshed active profile re-composes + restarts automatically (#2107).
+  // changes to the active profile take effect automatically (#2107).
   const setUpdateInterval = async (id: string, minutes: number) => {
     await api.updateProfile(id, { updateInterval: minutes })
     await refresh()

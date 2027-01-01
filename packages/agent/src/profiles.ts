@@ -142,12 +142,16 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
     await atomicWrite(statePath, `${JSON.stringify(s, null, 2)}\n`)
   }
 
-  async function writeActive(id: string, content: string): Promise<void> {
+  async function writeRuntime(content: string): Promise<void> {
     await mkdir(join(activeConfigPath, '..'), { recursive: true })
     if (existsSync(activeConfigPath)) {
       await copyFile(activeConfigPath, `${activeConfigPath}.bak`)
     }
     await atomicWrite(activeConfigPath, content)
+  }
+
+  async function writeActive(id: string, content: string): Promise<void> {
+    await writeRuntime(content)
     await writeState({ activeId: id })
   }
 
@@ -431,11 +435,36 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       await writeActive(id, content)
     },
 
-    async setActiveIfCurrent(id, validatedContent) {
-      if ((await readState()).activeId !== id) return false
+    async setActiveIfCurrent(
+      id,
+      validatedContent,
+      apply,
+      expectedActiveId = id,
+    ) {
+      const { activeId } = await readState()
+      if ((activeId ?? null) !== expectedActiveId) return false
       const { content } = await store.compose(id)
       if (content !== validatedContent) return false
-      await writeActive(id, validatedContent)
+
+      if (!apply) await writeActive(id, validatedContent)
+      else if (activeId === id) await apply(writeRuntime)
+      else {
+        // Explicit refresh can select a new base even if its runtime is
+        // identical. Commit a changed selection inside the reload so a failed
+        // state write also restores the live config.
+        let published = false
+        await apply(async (runtime) => {
+          await writeRuntime(runtime)
+          try {
+            await writeState({ activeId: id })
+            published = true
+          } catch (error) {
+            await store.rollback()
+            throw error
+          }
+        })
+        if (!published) await writeState({ activeId: id })
+      }
       return true
     },
 
@@ -529,7 +558,7 @@ export function createProfileStore(opts: ProfileStoreOptions): ProfileStore {
       if (existsSync(activeConfigPath)) {
         await copyFile(activeConfigPath, `${activeConfigPath}.bak`)
       }
-      // Empty body => the supervisor's injectClashConfig writes just its managed
+      // Empty body => the supervisor's runtimeConfig writes just its managed
       // header (external-controller/secret/mixed-port) and mihomo runs on its
       // defaults — enough for the dashboard to reconnect and re-import a profile.
       await atomicWrite(activeConfigPath, '')

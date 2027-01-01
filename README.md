@@ -443,6 +443,12 @@ dashboard gains a **profile manager**:
 - **Activate** a profile to compose it, validate it with `mihomo -t`, and restart
   the kernel only after validation succeeds.
 
+On the All-in-One Server, scheduled updates of the active subscription and
+**Refresh and apply** reload the running kernel in place. If the composed
+configuration is unchanged after the server adds its managed settings, the
+kernel and its configuration file are left alone. A plain refresh only updates
+the stored subscription.
+
 During a scheduled refresh, the Desktop App keeps saved TUN edits in your
 Profile. The running Kernel still uses the desktop TUN defaults and the stack
 you selected.
