@@ -31,8 +31,16 @@ export interface KernelLogLine {
   ts: number
 }
 
+// An unchanged config only needs to select the requested profile. A changed
+// payload must be validated before apply, then persisted after Mihomo accepts it.
+export interface PreparedReload {
+  payload: string | undefined
+  apply: (publish: (runtime: string) => Promise<void>) => Promise<void>
+}
+
 export interface MihomoSupervisor {
   getState: () => KernelState
+  prepareReload?: (content: string) => Promise<PreparedReload>
   start: () => Promise<KernelState>
   stop: () => Promise<KernelState>
   restart: () => Promise<KernelState>
@@ -176,9 +184,14 @@ export interface ProfileStore {
   refresh: (id: string) => Promise<ProfileMeta> // re-fetch a remote profile in place
   getActiveId: () => Promise<string | undefined>
   setActive: (id: string) => Promise<void> // compose + write activeConfigPath
-  // Commit previously validated content only if the same profile is still
-  // active and its composition has not changed while validation was running.
-  setActiveIfCurrent: (id: string, validatedContent: string) => Promise<boolean>
+  // Recheck both the selection and the composed source under the write queue
+  // before applying a refresh. Explicit refresh may select a different base.
+  setActiveIfCurrent: (
+    id: string,
+    validatedContent: string,
+    apply?: PreparedReload['apply'],
+    expectedActiveId?: string | null, // defaults to id; null means no selection
+  ) => Promise<boolean>
   // Compose a base with its enabled merge/script layers. Overrides are used by
   // the visual editor to preview without mutating disk.
   compose: (

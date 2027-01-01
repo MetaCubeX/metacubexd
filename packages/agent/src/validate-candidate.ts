@@ -2,6 +2,8 @@ import type { MihomoSupervisor } from './types'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+export class ProfileValidationError extends Error {}
+
 /**
  * Materialize candidate YAML inside an isolated temporary directory with
  * owner-only permissions (`0o600`), run `supervisor.validate`, and always clean

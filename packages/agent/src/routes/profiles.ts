@@ -9,6 +9,7 @@ import {
   sendNoContent,
 } from 'h3'
 import { isPlainObject } from '../merge'
+import { applyRefresh } from '../refresh-apply'
 import { validateCandidateYaml } from '../validate-candidate'
 import {
   badRequest,
@@ -27,7 +28,7 @@ export function registerProfileRoutes(
   router: Router,
   deps: Pick<
     ControlRouterDeps,
-    'supervisor' | 'profiles' | 'homeDir' | 'activeConfigPath'
+    'supervisor' | 'profiles' | 'homeDir' | 'activeConfigPath' | 'tunController'
   >,
 ): void {
   const { supervisor, profiles, homeDir, activeConfigPath } = deps
@@ -179,9 +180,21 @@ export function registerProfileRoutes(
     `${CONTROL_PREFIX}/profiles/:id/refresh-and-activate`,
     defineEventHandler(async (event) => {
       const id = getRouterParam(event, 'id')!
+      const previousActiveId = await profiles.getActiveId()
       const meta = await withControlErrors(() => profiles.refresh(id))
-      const kernel = await safeActivate(id)
-      return { meta, kernel }
+      if (deps.tunController || supervisor.getState().status !== 'running') {
+        return { meta, kernel: await safeActivate(id) }
+      }
+      const applied = await withControlErrors(() =>
+        applyRefresh(profiles, supervisor, id, previousActiveId, { homeDir }),
+      )
+      if (!applied) {
+        throw createError({
+          statusCode: 409,
+          statusMessage: 'profile changed during refresh',
+        })
+      }
+      return { meta, kernel: supervisor.getState() }
     }),
   )
 

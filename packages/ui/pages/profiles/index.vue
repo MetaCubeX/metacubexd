@@ -277,9 +277,8 @@ const onRefresh = (id: string) =>
   // refreshRemote toasts its own success/failure (incl. the "not remote" case).
   withBusy(`refresh:${id}`, () => refreshRemote(id))
 
-// Refresh + apply: re-fetch the subscription and re-compose + restart so the
-// new nodes actually route (#2108). Separate from onRefresh, which only updates
-// storage. refreshAndApply toasts its own success/failure.
+// Unlike onRefresh, apply the new nodes to the kernel too (#2108).
+// refreshAndApply toasts its own success/failure.
 const onRefreshAndApply = (id: string) =>
   withBusy(`refresh-apply:${id}`, () => refreshAndApply(id))
 

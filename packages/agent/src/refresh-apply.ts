@@ -1,36 +1,56 @@
 import type { MihomoSupervisor, ProfileStore } from './types'
 import { tmpdir } from 'node:os'
-import { validateCandidateYaml } from './validate-candidate'
+import {
+  ProfileValidationError,
+  validateCandidateYaml,
+} from './validate-candidate'
 
 export interface ApplyActiveRefreshOptions {
   homeDir?: string
 }
 
-// A refreshed Remote Profile only takes effect once recomposed into the Active
-// Config. Scheduled refreshes validate an isolated candidate before committing
-// it, and skip the commit if the user changes the active profile or composition
-// in the meantime. Non-active profiles only update storage.
+// Scheduled updates never select another profile. Explicit refresh-and-activate
+// can switch bases, provided the selection hasn't changed during the request.
 export async function applyActiveRefresh(
   profiles: ProfileStore,
   supervisor: MihomoSupervisor,
   id: string,
   options: ApplyActiveRefreshOptions = {},
 ): Promise<void> {
-  const activeId = await profiles.getActiveId()
-  if (!activeId || activeId !== id) return
+  if ((await profiles.getActiveId()) !== id) return
+  await applyRefresh(profiles, supervisor, id, id, options)
+}
+
+export async function applyRefresh(
+  profiles: ProfileStore,
+  supervisor: MihomoSupervisor,
+  id: string,
+  expectedActiveId: string | undefined,
+  options: ApplyActiveRefreshOptions,
+): Promise<boolean> {
+  const running = supervisor.getState().status === 'running'
   const { content } = await profiles.compose(id)
-  const validation = await validateCandidateYaml(
-    options.homeDir ?? tmpdir(),
-    supervisor,
+  const reload = running ? await supervisor.prepareReload?.(content) : undefined
+  const candidate = reload ? reload.payload : content
+  if (candidate !== undefined) {
+    const validation = await validateCandidateYaml(
+      options.homeDir ?? tmpdir(),
+      supervisor,
+      candidate,
+      '.refresh-',
+    )
+    if (!validation.valid) {
+      throw new ProfileValidationError(
+        validation.message || 'refreshed profile validation failed',
+      )
+    }
+  }
+  const applied = await profiles.setActiveIfCurrent(
+    id,
     content,
-    '.refresh-',
+    reload?.apply,
+    expectedActiveId ?? null,
   )
-  if (!validation.valid) {
-    throw new Error(validation.message || 'refreshed profile validation failed')
-  }
-  // Activation and comparison share the profile write queue, so switching
-  // profiles or editing an overlay during validation cannot be overwritten.
-  if (await profiles.setActiveIfCurrent(id, content)) {
-    await supervisor.restart()
-  }
+  if (applied && !reload) await supervisor.restart()
+  return applied
 }

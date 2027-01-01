@@ -19,6 +19,8 @@ export function createDesktopProfileScheduler(
   const { supervisor, tunController, homeDir, notify, ...scheduler } = options
   const refreshSupervisor: MihomoSupervisor = {
     ...supervisor,
+    // Desktop applies through the current kernel owner, not the sidecar API.
+    prepareReload: undefined,
     async restart() {
       // One controller transition preserves the current owner and serializes
       // with user enable/disable requests. A later user disable must win over

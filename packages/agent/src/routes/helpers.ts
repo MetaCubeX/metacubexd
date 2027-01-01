@@ -17,6 +17,7 @@ import {
   SubscriptionFetchError,
 } from '../profiles'
 import { TunPreconditionError } from '../tun'
+import { ProfileValidationError } from '../validate-candidate'
 
 export const CONTROL_PREFIX = '/api/control'
 
@@ -113,6 +114,13 @@ export async function withControlErrors<T>(
         statusCode: error.upstreamStatus,
         statusMessage: message,
         data: { error: message, upstreamStatus: error.upstreamStatus },
+      })
+    }
+    if (error instanceof ProfileValidationError) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'profile validation failed',
+        data: { error: error.message },
       })
     }
     if (error instanceof ProfileNotFoundError) {

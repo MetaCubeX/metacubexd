@@ -32,19 +32,20 @@ async function fixture() {
   })
   await profiles.setActive(profile.id)
   const state: KernelState = {
-    status: 'running',
+    status: 'stopped',
     externalController: '127.0.0.1:9090',
     secret: 's',
   }
   const supervisor = {
+    getState: () => state,
     validate: vi.fn(async (_path: string) => ({ valid: true, message: '' })),
-    restart: vi.fn(async () => ({ ...state, pid: 9 })),
+    restart: vi.fn(async () => ({ ...state, status: 'running', pid: 9 })),
   } as unknown as MihomoSupervisor
   return { home, activeConfigPath, profiles, profile, other, supervisor }
 }
 
 describe('applyActiveRefresh', () => {
-  it('validates an isolated candidate before applying and restarting', async () => {
+  it('validates an isolated candidate before starting a stopped kernel', async () => {
     const f = await fixture()
     await f.profiles.update(f.profile.id, { content: 'mode: global\n' })
     vi.mocked(f.supervisor.validate).mockImplementation(async (candidate) => {

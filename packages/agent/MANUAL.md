@@ -142,19 +142,29 @@ removed.
 
 ## Subscription refresh behavior
 
-Automatic subscription refresh validates a separate composed candidate before
-replacing the active config or restarting the kernel. A failed validation leaves
-the running config and kernel untouched. If the user changes the active profile
-or edits its composition during validation, the automatic apply is skipped.
-The scheduler waits for application before reporting the refresh result; failed
-application is reported as a failure instead of a successful update.
+On the All-in-One Server, scheduled refreshes of the active Remote Profile and
+`POST /api/control/profiles/:id/refresh-and-activate` compare the composed YAML
+including the managed controller, secret and port settings with the Active
+Config. If they match, the running kernel and file are untouched. An explicit
+request can still select a different profile with identical YAML.
 
-A failed refresh is retried after 5 minutes, then 15 minutes, then every hour,
+Changes are validated in isolation before the agent sends the same YAML to the
+running kernel via `PUT /configs?force=true`. Only a `204` response permits the
+agent to replace the Active Config. A failed validation or reload leaves the
+last working file in place without restarting the kernel. The next refresh
+compares against that file again, even if the subscription hasn't changed.
+
+If the user switches profiles or edits the composition during validation, the
+automatic apply is skipped. The scheduler waits for application and reports
+failures. Scheduled updates of inactive profiles and plain `/refresh` requests
+only update storage. `/activate` still validates and restarts the kernel.
+
+A failed download is retried after 5 minutes, then 15 minutes, then every hour,
 never later than the profile's own update interval, and the backoff resets after
 a successful refresh. It is kept in memory, so a restarted agent tries once more
-before backing off again. A subscription that downloads but whose composition
-fails (for example, a script overlay that throws) is still recorded as updated,
-so it is not downloaded again until its next interval.
+before backing off again. A successful download is recorded as updated even if
+composition, validation or reload fails. The next scheduled download waits for
+the profile's update interval; you can also retry manually.
 
 Profile writes share an in-process queue for each profile directory. Refresh
 downloads do not block editing; their commit preserves concurrent metadata and

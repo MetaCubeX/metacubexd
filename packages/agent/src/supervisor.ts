@@ -13,6 +13,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import treeKillDefault from 'tree-kill'
 import { parse } from 'yaml'
+import { ProfileValidationError } from './validate-candidate'
 
 export interface SupervisorDeps {
   spawn?: (cmd: string, args: string[], opts?: object) => ChildProcess
@@ -154,8 +155,8 @@ export function createSupervisor(
   // stacks it fails, so every poll misses, the start timeout elapses, and the
   // supervisor SIGKILLs an otherwise-healthy kernel: "errored (pid N)" with a
   // dashboard that can't reach the kernel (#2098). Rewrite a wildcard host to
-  // 127.0.0.1 for the poll only; the injected bind address is untouched.
-  function versionUrl(): string {
+  // 127.0.0.1 for controller requests; the injected bind address is untouched.
+  function controllerUrl(path: string): string {
     const addr = state.externalController
     const withScheme = addr.startsWith('http') ? addr : `http://${addr}`
     try {
@@ -163,10 +164,28 @@ export function createSupervisor(
       // hostname is bracketless '::' on some Node versions, '[::]' on others.
       const WILDCARD = new Set(['0.0.0.0', '::', '[::]', ''])
       if (WILDCARD.has(u.hostname)) u.hostname = '127.0.0.1'
-      return `${u.origin}/version`
+      return `${u.origin}/${path}`
     } catch {
-      return `${withScheme}/version`
+      return `${withScheme}/${path}`
     }
+  }
+
+  async function loadConfig(payload: string): Promise<void> {
+    const response = await doFetch(controllerUrl('configs?force=true'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(state.secret ? { Authorization: `Bearer ${state.secret}` } : {}),
+      },
+      body: JSON.stringify({ payload }),
+      signal: AbortSignal.timeout(startTimeoutMs),
+    })
+    if (response.status === 204) return
+    await response.body?.cancel()
+    if (response.status === 400) {
+      throw new ProfileValidationError('Mihomo rejected the refreshed config')
+    }
+    throw new Error(`Mihomo reload failed: HTTP ${response.status}`)
   }
 
   async function pollReady(
@@ -178,7 +197,7 @@ export function createSupervisor(
     while (now() < deadline) {
       if (isStoppedOrErrored()) return false
       try {
-        const res = await doFetch(versionUrl(), {
+        const res = await doFetch(controllerUrl('version'), {
           headers: state.secret
             ? { Authorization: `Bearer ${state.secret}` }
             : undefined,
@@ -242,18 +261,13 @@ export function createSupervisor(
     })
   }
 
-  // Before spawn, force mihomo to bind the Clash API where the supervisor polls.
-  // We rewrite the active YAML in place: strip any top-level external-controller/
+  // Spawn and reload must inject identical settings. Strip top-level external-controller/
   // secret/mixed-port lines the profile carried, then prepend our managed values
   // so state.externalController/secret (and the optional mixedPort) are authoritative.
   // A managed mixed port must also be the sole listener on that number: mihomo
   // otherwise keeps the earlier port/socks-port listener and silently reports
   // mixed-port=0 at runtime even though active.yaml still says 7890 (#2136).
-  async function injectClashConfig(): Promise<void> {
-    let existing = ''
-    if (existsSync(opts.activeConfigPath)) {
-      existing = await readFile(opts.activeConfigPath, 'utf8')
-    }
+  function runtimeConfig(existing: string): string {
     const managedKeys = new Set(['external-controller', 'secret', 'mixed-port'])
     const listenerPortKeys = new Set([
       'port',
@@ -286,7 +300,7 @@ export function createSupervisor(
       ...(mixedPort != null ? [`mixed-port: ${mixedPort}`] : []),
       '',
     ].join('\n')
-    await writeFile(opts.activeConfigPath, header + kept)
+    return header + kept
   }
 
   function cancelStabilityReset(): void {
@@ -332,7 +346,10 @@ export function createSupervisor(
     })
 
     try {
-      await injectClashConfig()
+      const existing = existsSync(opts.activeConfigPath)
+        ? await readFile(opts.activeConfigPath, 'utf8')
+        : ''
+      await writeFile(opts.activeConfigPath, runtimeConfig(existing))
     } catch (err) {
       setState({
         status: 'errored',
@@ -457,6 +474,35 @@ export function createSupervisor(
         await doStop()
         return doStart()
       })
+    },
+    async prepareReload(content) {
+      const proc = child
+      const previous = await readFile(opts.activeConfigPath, 'utf8')
+      // decision: compare managed YAML; not source bytes because overlays and managed settings can change the result.
+      const candidate = runtimeConfig(content)
+      const payload = candidate === previous ? undefined : candidate
+      return {
+        payload,
+        apply: (publish) =>
+          run(async () => {
+            if (state.status !== 'running' || child !== proc) {
+              throw new Error('Mihomo changed during refresh')
+            }
+            if ((await readFile(opts.activeConfigPath, 'utf8')) !== previous) {
+              throw new Error('Active config changed during refresh')
+            }
+            if (payload === undefined) return
+            await loadConfig(payload)
+            try {
+              await publish(payload)
+            } catch (error) {
+              // The file still describes the last working runtime. Restore it
+              // through the controller rather than restarting the process.
+              await loadConfig(previous)
+              throw error
+            }
+          }),
+      }
     },
     setBinaryPath(path: string) {
       binaryPath = path
